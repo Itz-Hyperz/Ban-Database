@@ -15,7 +15,7 @@ exports.run = async function(client, con, interaction, data) {
 
     const proof = new client.discord.TextInputComponent()
     .setCustomId('proof')
-    .setLabel("Please provide image links as evidence.")
+    .setLabel("ONLY IMGUR album of FULL SCREEN screenshots.")
     .setStyle('PARAGRAPH');
 
     const one = new client.discord.MessageActionRow().addComponents(userid);

@@ -1,4 +1,4 @@
-const { Client, Collection } = require('discord.js');
+const { Client, Collection, REST, Routes } = require('discord.js');
 const { readdirSync } = require('fs');
 const { join } = require('path');
 const mysql = require('mysql');
@@ -12,6 +12,13 @@ require('hyperz-verbatim').setExtension('.hyperz');
 
 let useSQL = true; // DO NOT CHANGE THIS UNLESS YOU KNOW WHAT YOU ARE DOING
 let con;
+
+// const rest = new REST().setToken(config.token);
+// // Clear global commands (can take up to an hour to update in clients)
+// await rest.put(
+//   Routes.applicationCommands(799520271278800916),
+//   { body: [] }
+// );
 
 class HDClient extends Client {
     constructor(options = {}) {
@@ -29,13 +36,13 @@ class HDClient extends Client {
             // owner
             "`ban` - Ban a user in the database.\n`unban` - Remove a ban from the database.\n`modify` - Alter a ban within the database.\n`announce` - Send out an announcement to all guilds.\n`staffadd` - Add a staff member.\n`staffremove` - Remove a staff member.",
             // credits
-            `**Creators:**\n[@Hyperz](https://github.com/itz-hyperz) - *Head project developer.*\n[@Jordan2139](https://discord.com/users/802459473612505099) - *Project developer.*\n[@Sandwich](https://discord.com/users/561341615759949834) - *Design ideas.*`
+            `**Creators:**\n[@ThatGuyHyperz](https://discord.com/users/704094587836301392) - *Lead Software Engineer*\n[@LouDawg](https://discord.com/users/301529536120487947) - *Shadow Owner*\n[@Joe Mama](https://discord.com/users/619424558931509300) - *Shadow Owner*\n\n[@Jordan2139](https://discord.com/users/802459473612505099) - *Project developer.*\n[@Sandwich](https://discord.com/users/561341615759949834) - *Design ideas.*`
         ];
     };
 };
 
 const client = new HDClient({
-    intents: ['GUILDS', 'GUILD_MESSAGES', "GUILD_MESSAGE_REACTIONS", "DIRECT_MESSAGES", "GUILD_MEMBERS", "GUILD_BANS", "GUILD_INTEGRATIONS", "GUILD_WEBHOOKS", "GUILD_INVITES", "GUILD_VOICE_STATES", "GUILD_PRESENCES", "GUILD_MESSAGE_TYPING", "DIRECT_MESSAGE_REACTIONS", "DIRECT_MESSAGE_TYPING"],
+    intents: ['GUILDS', 'GUILD_MESSAGES', "GUILD_MESSAGE_REACTIONS", "DIRECT_MESSAGES", "GUILD_MEMBERS", "GUILD_BANS", "GUILD_INTEGRATIONS", "GUILD_WEBHOOKS", "GUILD_INVITES", "GUILD_VOICE_STATES", "GUILD_MESSAGE_TYPING", "DIRECT_MESSAGE_REACTIONS", "DIRECT_MESSAGE_TYPING"],
     partials: ['MESSAGE', 'CHANNEL', 'REACTION', 'ROLE', "GUILD_MEMBER", "USER", "GUILD_INVITES", "MANAGE_GUILD"],
     allowedMentions: { parse: ['users', 'roles', 'everyone'], repliedUser: true }
 });

@@ -7,7 +7,7 @@ module.exports = async(client, con, guildMember) => {
             if(err) throw err;
             if(!row[0]) return;
             let user = guildMember.user;
-            let staff = await client.users.fetch(row[0].bannedby);
+            let staff = await client.users.fetch(row[0].bannedby).catch(e => { if(client?.config?.debugmode) console.log(e) });
             let title;
             if(data.autobans) {
                 title = "Ban Enforced!";

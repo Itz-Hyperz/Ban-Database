@@ -92,7 +92,7 @@ async function getSettingsMenu(client, con, guildid, data) {
     } else {
         unbans = "DANGER";
     };
-    if(data.logging != "none") {
+    if(data.logging != "none" && data.logging != null) {
         channel = await client.channels.cache.get(data.logging);
     } else {
         channel = "None"

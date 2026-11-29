@@ -11,7 +11,7 @@ module.exports = async(client, con, ready) => {
                 await client.user.setPresence({
                 activities: [
                     {
-                    name: presence.name.replaceAll(/{users}/g, client.users.cache.size).replaceAll(/{guilds}/g, `${client.guilds.cache.size}`).replaceAll(/{bans}/g, bans.length),
+                    name: presence.name.replaceAll(/{users}/g, client.users.cache.size.toLocaleString()).replaceAll(/{guilds}/g, `${client.guilds.cache.size.toLocaleString()}`).replaceAll(/{bans}/g, bans.length.toLocaleString()),
                     type: presence.type,
                     },
                 ],

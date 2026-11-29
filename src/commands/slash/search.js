@@ -19,7 +19,10 @@ exports.run = async function(client, con, interaction, data) {
             { name: "Reason", value: `${row[0].reason}`, inline: false },
         )
         .setFooter({ text: `Ban ID: ${row[0].banid}`, iconURL: client.user.avatarURL({ dynamic: true }) });
-        await interaction.reply({ embeds: [embed], ephemeral: true }).catch(e => {});
+        try {
+            embed.setImage(row[0].proof);
+        } catch(e) {}
+        await interaction.reply({ embeds: [embed], ephemeral: true }).catch(e => { console.log(e) });
     });
 };
 

@@ -9,8 +9,11 @@ exports.run = async function(client, con, interaction, data) {
     let embed = new client.discord.MessageEmbed()
     .setColor(client.config.themeColor || '#FFFFFF')
     .setTitle('Guild Settings')
-    .setDescription('Change this guilds settings and configuration here.')
+    .setDescription(`Change this guilds settings and configuration here. You can also do this in more detail and easier on our new web dashboard at [https://ptd.boss.software](https://ptd.boss.software/guild/${interaction.guild.id})`)
     .setTimestamp()
+    try {
+        embed.setImage('https://cdn.boss.software/u/main/2PYcwby.png')
+    } catch(e) {}
     await interaction.reply({ embeds: [embed], components: [menu], ephemeral: true }).catch(function(e) { if(client?.config?.debugmode) console.log(e) });
 
 }
