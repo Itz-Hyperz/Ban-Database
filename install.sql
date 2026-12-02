@@ -24,12 +24,14 @@ userid varchar(255),
 reason TEXT,
 proof TEXT,
 reportedby varchar(255),
+status INT, # 0 = pending, 1 = accepted, 2 = denied
 PRIMARY KEY(reportid));
 
 CREATE TABLE appeals (
 appealid INT NOT NULL AUTO_INCREMENT,
 userid varchar(255),
 reason TEXT,
+status INT, # 0 = pending, 1 = accepted, 2 = denied
 PRIMARY KEY(appealid));
 
 CREATE TABLE bannedservers (
