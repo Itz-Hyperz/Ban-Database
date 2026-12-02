@@ -12,7 +12,7 @@ exports.run = async function(client, con, interaction, data) {
     .setDescription(`Change this guilds settings and configuration here. You can also do this in more detail and easier on our new web dashboard [here!](${client.config.website.domain}/guild/${interaction.guild.id})`)
     .setTimestamp()
     try {
-        embed.setImage('https://cdn.boss.software/u/main/2PYcwby.png')
+        embed.setImage('https://cdn.boss.software/u/main/P2KOZIF.png')
     } catch(e) {}
     await interaction.reply({ embeds: [embed], components: [menu], ephemeral: true }).catch(function(e) { if(client?.config?.debugmode) console.log(e) });
 
