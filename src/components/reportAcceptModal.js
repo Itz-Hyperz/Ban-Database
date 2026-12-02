@@ -25,6 +25,8 @@ module.exports = async function(client, con, interaction, data) {
             await user.send({ embeds: [embed] }).catch(e => {});
         } catch(e) {}
 
+        await con.query(`UPDATE reports SET status=1 WHERE reportid=${reportid}`, async (err, row) => { if(err) throw err; });
+
         let redefproof;
         if(report.proof.includes(' ')) {
             redefproof = proof.split(' ')[0];
@@ -47,6 +49,20 @@ module.exports = async function(client, con, interaction, data) {
                 .setCustomId('reportDisabled2')
                 .setLabel(`Accepted`)
                 .setStyle('SUCCESS')
+                .setDisabled(true)
+        )
+        .addComponents(
+            new client.discord.MessageButton()
+                .setCustomId('reportDisabled3')
+                .setLabel(`Accepted by:`)
+                .setStyle('SECONDARY')
+                .setDisabled(true)
+        )
+        .addComponents(
+            new client.discord.MessageButton()
+                .setCustomId('reportDisabled4')
+                .setLabel(`${interaction.user.tag}`)
+                .setStyle('SECONDARY')
                 .setDisabled(true)
         )
 

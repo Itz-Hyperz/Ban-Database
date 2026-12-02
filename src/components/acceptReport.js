@@ -9,7 +9,7 @@ module.exports = async function(client, con, interaction, data) {
             let report = row[0];
             let user = await client.users.fetch(report.userid);
             
-
+            await con.query(`UPDATE reports SET status=1 WHERE reportid=${reportId}`, async (err, row) => { if(err) throw err; });
 
             const modal = new client.discord.Modal()
             .setCustomId('reportAcceptModal')
@@ -17,7 +17,7 @@ module.exports = async function(client, con, interaction, data) {
             
             const reportid = new client.discord.TextInputComponent()
             .setCustomId('reportid')
-            .setLabel("Report ID. (DONT CHANGE)")
+            .setLabel(`Report ID. (${report.reportid} DONT CHANGE)`)
             .setStyle('SHORT')
             .setValue(`${report.reportid}`)
             .setRequired(true);

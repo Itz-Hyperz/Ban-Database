@@ -11,7 +11,7 @@ module.exports = async function(client, con, interaction, data) {
     let user = await client.users.fetch(userid);
     if(!user) return interaction.reply({content: 'The user you\'ve reported could not be found!', ephemeral: true}).catch(e => {});
 
-    await con.query(`INSERT INTO reports (userid, reason, proof, reportedby) VALUES ("${userid}", "${reason}", "${proof}", "${interaction.user.id}")`, async (err, row) => {
+    await con.query(`INSERT INTO reports (status, userid, reason, proof, reportedby) VALUES (0, "${userid}", "${reason}", "${proof}", "${interaction.user.id}")`, async (err, row) => {
         if(err) throw err;
         let reportConfirmEmbed = new client.discord.MessageEmbed()
         .setColor(client.config.themeColor)

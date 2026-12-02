@@ -4,7 +4,7 @@ module.exports = async function(client, con, interaction, data) {
 
     reason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
 
-    await con.query(`INSERT INTO appeals (userid, reason) VALUES ("${appealer.id}", "${reason}")`, async (err, row) => {
+    await con.query(`INSERT INTO appeals (status, userid, reason) VALUES (0, "${appealer.id}", "${reason}")`, async (err, row) => {
         if(err) throw err;
         let reportConfirmEmbed = new client.discord.MessageEmbed()
         .setColor(client.config.themeColor)
