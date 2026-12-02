@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 module.exports = async function(client, con, interaction) {
     try {
         if(!interaction.guild) return interaction.reply({ content: "Commands can not be run VIA DMs." }).catch(e => {});
@@ -6,6 +7,7 @@ module.exports = async function(client, con, interaction) {
             if(err) throw err;
             if(!row[0]) await client.utils.guildAdd(client, con, interaction.guild.id);
             if (interaction.isCommand()) {
+                if(!fs.existsSync(`./src/commands/slash/${c}.js`)) return interaction.reply({ content: "That is no longer a command! Please use `/help` to  view our new commands!", ephemeral: true }).catch(e => {});
                 require(`../commands/slash/${c}.js`).run(client, con, interaction, row[0]);
             } else {
                 require(`../components/${c}.js`)(client, con, interaction, row[0]);
