@@ -23,26 +23,25 @@
     </head>
     <body>
         <%- include('_header', { config: config }) %>
-        <br>
-        <br>
+
         <div class="container text-white text-center bg-third container1">
-            <br>
-            <h1 class="worksans" style="font-weight: 700;">Staff Panel</h1>
-            <p>Scroll down to view different sections of this panel!</p>
-            <form method="post" action="/backend/bans/add">
-                <input type="text" class="banform bg-dark text-white" id="userid" placeholder="User ID" name="userid">
-                <input type="text" class="banform bg-dark text-white" id="reason" placeholder="Reason" name="reason">
-                <input type="text" class="banform bg-dark text-white" id="proof" placeholder="Proof (Image Link)" name="proof">
-                <br>
-                <button type="submit" style="margin-top: 0.5em;" class="btn btn-primary">Enforce Ban</button>
+            <div class="section-label">Staff</div>
+            <h1 class="worksans section-title" style="font-size: 1.75rem;">Staff Panel</h1>
+            <p class="section-desc">Enforce bans and review currently banned users.</p>
+
+            <form method="post" action="/backend/bans/add" class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3">
+                <input type="text" class="banform text-white" id="userid" placeholder="User ID" name="userid">
+                <input type="text" class="banform text-white" id="reason" placeholder="Reason" name="reason">
+                <input type="text" class="banform text-white" id="proof" placeholder="Proof (Image Link)" name="proof">
+                <button type="submit" class="btn btn-primary">Enforce Ban</button>
             </form>
-            <div class="modded-hr">
-                <hr>
-            </div>
+
+            <div class="modded-hr"><hr></div>
+
             <div class="customDiv">
-                <h2 class="worksans" style="font-weight: 700;">Actively Banned Users</h2>
-                <p>Below are all of the <span id="Inactive">currently banned</span> users.</p>
-                <table class="table table-bordered border-gray text-white">
+                <h2 class="worksans" style="font-weight: 700; font-size: 1.2rem;">Actively Banned Users</h2>
+                <p style="color: var(--text-secondary); margin-bottom: 1rem;">All <span id="Inactive">currently banned</span> users.</p>
+                <table class="table table-bordered text-white">
                     <thead>
                       <tr>
                         <th scope="col">Ban</th>
@@ -57,14 +56,10 @@
                         <% bans.forEach(function(ban) { %>
                             <tr>
                                 <td id="Inactive">#<%= ban.banid %></td>
-                                <td>
-                                    <code><%= ban.userid %></code>
-                                </td>
+                                <td><code><%= ban.userid %></code></td>
                                 <td><%= ban.reason %></td>
                                 <td><a href="<%= ban.proof %>" target="_blank" class="btn btn-primary btn-sm text-center">View</a></td>
-                                <td>
-                                    <code><%= ban.bannedby %></code>
-                                </td>
+                                <td><code><%= ban.bannedby %></code></td>
                                 <td class="text-end">
                                     <a class="btn btn-outline-danger btn-sm" href="/backend/bans/remove/<%= ban.userid %>">Unban</a>
                                 </td>
@@ -73,9 +68,8 @@
                     </tbody>
                 </table>
             </div>
-            <br>
         </div>
-        <br><br><br><br><br>
+
         <%- include('_footer', { config: config }) %>
     </body>
 </html>

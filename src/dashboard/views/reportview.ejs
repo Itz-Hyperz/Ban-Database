@@ -1,0 +1,88 @@
+<%
+    function convert(status) {
+        if(status === 0) {
+            return "Pending";
+        } else if(status === 1) {
+            return "Accepted";
+        } else if(status === 2) {
+            return "Denied";
+        } else {
+            return "Too Old...";
+        };
+    }
+%>
+
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title><%= config.website.siteName %> - Report #<%= report.reportid %></title>
+        <meta property="og:title" content="<%= config.website.siteName %> - Report #<%= report.reportid %>" />
+        <link rel="icon" href="/assets/logo.png">
+        <meta property="og:image" content="/assets/logo.png">
+        <meta name="theme-color" content="<%= config.themeColor %>">
+        <meta name="description" content="<%= config.website.siteDescription %>" />
+        <meta property="og:type" content="website" />
+        <meta property="og:description" content="<%= config.website.siteDescription %>" />
+    </head>
+    <body>
+        <%- include('_header', { config: config }) %>
+        <br>
+        <br>
+        <div class="container text-white text-center container1">
+            <br>
+            <h1 class="worksans" style="font-weight: 700;">Report #<code><%= report.reportid %></code></h1>
+            <p>Detailed information for this report. (Status: <%= convert(report.status) %>)</p>
+            <a class="btn btn-outline-primary btn-sm" href="/reports">← Back to My Reports</a>
+            <div class="modded-hr">
+                <hr>
+            </div>
+            <div class="container text-white text-center bg-third">
+                <div class="container bg-secondary banlistitem">
+                    <br>
+                    <h2 class="worksans">Report Id: <code><%= report.reportid %></code></h2>
+                    <p>Below you will find more information on this report.</p>
+                    <div style="width: 90%; margin-left: auto; margin-right: auto;">
+                        <hr>
+                    </div>
+                    <div class="row justify-content-center">
+                        <div class="col-lg-12">
+                            <div class="worksans" style="font-size: 1.4em; margin-bottom: 1em;">
+                                <p style="font-weight: 700; margin-bottom: 0;">Reported User ID</p>
+                                <code><%= report.userid %></code>
+                                <br>
+                                <a href="https://discord.com/users/<%= report.userid %>" target="_blank" class="btn btn-sm btn-primary" style="margin-top: 0.4em;">Open Profile</a>
+                            </div>
+                            <div class="worksans" style="font-size: 1.4em; margin-bottom: 1em;">
+                                <p style="font-weight: 700; margin-bottom: 0;">Reason</p>
+                                <code style="white-space: pre-wrap; word-break: break-word; display: block; text-align: left; padding: 0.5em;"><%= report.reason %></code>
+                            </div>
+                            <div class="worksans" style="font-size: 1.4em; margin-bottom: 1em;">
+                                <p style="font-weight: 700; margin-bottom: 0;">Proof</p>
+                                <% if(report.proof) { %>
+                                    <a href="<%= report.proof %>" target="_blank" class="btn btn-primary btn-sm">View Proof</a>
+                                    <p style="font-size: 0.75em; margin-top: 0.5em; word-break: break-all;">
+                                        <code><%= report.proof %></code>
+                                    </p>
+                                <% } else { %>
+                                    <span class="text-muted">No proof provided</span>
+                                <% } %>
+                            </div>
+                        </div>
+                    </div>
+                    <% if(report.proof && (report.proof.endsWith('.png') || report.proof.endsWith('.jpg') || report.proof.endsWith('.jpeg') || report.proof.endsWith('.gif') || report.proof.endsWith('.webp') || report.proof.includes('cdn.discordapp.com') || report.proof.includes('media.discordapp.net'))) { %>
+                        <div style="width: 90%; margin-left: auto; margin-right: auto; margin-top: 1em;">
+                            <hr>
+                            <p class="worksans" style="font-weight: 700; font-size: 1.2em;">Proof Preview</p>
+                            <img src="<%= report.proof %>" alt="Report proof" style="max-width: 100%; max-height: 420px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.15);" onerror="this.style.display='none'">
+                        </div>
+                    <% } %>
+                    <br>
+                </div>
+            </div>
+            <br>
+        </div>
+        <br><br><br><br><br>
+        <%- include('_footer', { config: config }) %>
+    </body>
+</html>

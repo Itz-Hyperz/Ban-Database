@@ -1,34 +1,17 @@
-<html>
+<html lang="en">
 <head>
-    <link rel="stylesheet" href="assets/main.css">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>403 - Access Denied</title>
-    <style>
-        .item1 {
-            padding-top: 75px;
-            color: white;
-            text-align: center;
-            font-size: 40px;
-            font-weight: bold;
-            display: block;
-            position: relative;
-            margin: 0;
-        }
-        .item2 {
-            padding-top: 10px;
-            color: white;
-            text-align: center;
-            font-size: 40px;
-            display: block;
-            position: relative;
-            margin: 0;
-        }
-    </style>
+    <link rel="stylesheet" href="/assets/main.css">
+    <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
-    <p class="item1" align=center>403</p>
-    <p class="item2" align=center>Access Denied</p>
-    <p style="text-align: center; color: white;"><%= error %></p>
-    <br>
-    <a class="btn-secondary" style="border-radius: 0.8em;" href="/">Go Home</a>
+    <div class="error-page">
+        <div class="error-code">403</div>
+        <div class="error-message">Access Denied</div>
+        <p style="color: var(--text-secondary); max-width: 420px; margin-bottom: 2rem;"><%= error %></p>
+        <a class="btn btn-primary" href="/">Go Home</a>
+    </div>
 </body>
 </html>
