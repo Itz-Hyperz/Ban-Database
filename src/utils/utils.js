@@ -215,16 +215,38 @@ async function addBan(client, con, userid, reason, proof, staffid) {
                                 .setStyle('DANGER')
                         )
                         try {
+
                             if(guild != undefined) {
                                 if(data.autobans) {
-                                    await guild.members.ban(userid, {
-                                        reason: `${reason} | ${proof} | ${client.user.tag}`
-                                    }).catch(e => {
-                                        if(client.config.debugmode) {
-                                            console.log(`Guild Id: ${guild.id} failed to ban ${userid}.\n`, e.stack);
+                                    // Only ban if the user is actually a member of this guild
+                                    let member = await guild.members.cache.get(userid);
+                                    if (!member) {
+                                        try {
+                                            member = await guild.members.fetch(userid);
+                                        } catch {
+                                            member = null; // User is not in this server
                                         }
-                                    });
-                                };
+                                    }
+
+                                    if (member && member != null) {
+                                        await guild.members.ban(userid, {
+                                            reason: `${reason} | ${proof} | ${client.user.tag}`
+                                        }).catch(e => {
+                                            if(client.config.debugmode) {
+                                                console.log(`Guild Id: ${guild.id} failed to ban ${userid}.\n`, e.stack);
+                                            }
+                                        });
+                                    }
+                                }
+                                // if(data.autobans) {
+                                //     await guild.members.ban(userid, {
+                                //         reason: `${reason} | ${proof} | ${client.user.tag}`
+                                //     }).catch(e => {
+                                //         if(client.config.debugmode) {
+                                //             console.log(`Guild Id: ${guild.id} failed to ban ${userid}.\n`, e.stack);
+                                //         }
+                                //     });
+                                // };
                                 if(data.logging != 'none') {
                                     let channel = await client.channels.cache.get(data.logging)
                                     if(channel != undefined) {
