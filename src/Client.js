@@ -44,7 +44,8 @@ class HDClient extends Client {
 const client = new HDClient({
     intents: ['GUILDS', 'GUILD_MESSAGES', "GUILD_MESSAGE_REACTIONS", "DIRECT_MESSAGES", "GUILD_MEMBERS", "GUILD_BANS", "GUILD_INTEGRATIONS", "GUILD_WEBHOOKS", "GUILD_INVITES", "GUILD_VOICE_STATES", "GUILD_MESSAGE_TYPING", "DIRECT_MESSAGE_REACTIONS", "DIRECT_MESSAGE_TYPING"],
     partials: ['MESSAGE', 'CHANNEL', 'REACTION', 'ROLE', "GUILD_MEMBER", "USER", "GUILD_INVITES", "MANAGE_GUILD"],
-    allowedMentions: { parse: ['users', 'roles', 'everyone'], repliedUser: true }
+    allowedMentions: { parse: ['users', 'roles', 'everyone'], repliedUser: true },
+    shards: 'auto'
 });
 
 client.refreshButton = new client.discord.MessageActionRow().addComponents(
@@ -72,7 +73,7 @@ const init = async function() {
         if (useSQL) {
             try {
                 const stuff = client.config.database
-                con = mysql.createConnection(stuff)
+                con = mysql.createPool(stuff)
                 setTimeout(function() {
                     console.log(`${chalk.yellowBright('[SQL Manager]')} MySQL Successfully Connected!`)
                 }, 4000);
