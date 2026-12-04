@@ -31,7 +31,7 @@
         <br>
         <div class="container text-white text-center bg-third container1">
             <br>
-            <h1 class="worksans" style="font-weight: 700;">My Reports</h1>
+            <h1 class="fw-bold worksans">My Reports</h1>
             <p>Below are all reports you have submitted to this database.</p>
             <a class="btn btn-primary btn-sm" href="/report">Submit New Report</a>
             <div class="modded-hr">
@@ -39,9 +39,9 @@
             </div>
             <div class="customDiv">
                 <% if(!reports || !reports.length) { %>
-                    <p class="text-muted" style="margin-top: 1.5em;">You have not submitted any reports yet.</p>
+                    <p class="record-list-empty text-muted">You have not submitted any reports yet.</p>
                 <% } else { %>
-                <h2 class="worksans" style="font-weight: 700;">Submitted Reports</h2>
+                <h2 class="fw-bold worksans">Submitted Reports</h2>
                 <p>You have submitted <strong><%= reports.length %></strong> report<%= reports.length === 1 ? '' : 's' %>.</p>
                 <table class="table table-bordered border-gray text-white">
                     <thead>
@@ -59,7 +59,7 @@
                                 <td>
                                     <code><%= report.userid %></code>
                                 </td>
-                                <td style="max-width: 320px; word-break: break-word;">
+                                <td class="record-cell">
                                     <%= convert(report.status) %>
                                 </td>
                                 <td class="text-end">
@@ -74,6 +74,9 @@
             <br>
         </div>
         <br><br><br><br><br>
+        <% if (nextBefore) { %>
+            <div class="text-center mb-3"><a href="?before=<%= nextBefore %>">Older records</a></div>
+        <% } %>
         <%- include('_footer', { config: config }) %>
     </body>
 </html>

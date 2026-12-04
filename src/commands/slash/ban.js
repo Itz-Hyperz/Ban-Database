@@ -1,55 +1,29 @@
-exports.run = async function(client, con, interaction, data) {
-    let userid = await interaction.options.getString('userid');
-    let reason = await interaction.options.getString('reason');
-    let proof = await interaction.options.getString('proof');
+const { ApplicationCommandOptionType, MessageFlags } = require('discord.js');
+const { RequestError } = require('../../security');
+const { changeBan, isStaff } = require('../../moderation');
+const { postBan } = require('../../notifications');
 
-    let user = await client.users.fetch(userid);
-    if(!user) return interaction.reply({ content: "User Id does not exist...", ephemeral: true }).catch(e => {});
-
-    if(userid == interaction.user.id) return interaction.reply({ content: "You cannot ban yourself...", ephemeral: true }).catch(e => {});
-
-    await con.query(`SELECT * FROM staff WHERE userid="${interaction.user.id}"`, async function(err, row) {
-        if(err) throw err;
-        if(!row[0]) return interaction.reply({ content: "You are not staff on this database.", ephemeral: true }).catch(e => {});
-        let validProof;
-        if(proof.includes('http')) {
-            if(proof.includes('jpg') || proof.includes('png') || proof.includes('jpeg') || proof.includes('gif') || proof.includes('webp')) {
-                validProof = true;
-            } else {
-                validProof = false;
-            }
-        } else {
-            validProof = false;
-        }
-        if(!validProof) return interaction.reply({ content: "Invalid proof provided, must be a `URL` ending with: `png`, `jpg`, `jpeg`, `gif`, `webp`.", ephemeral: true }).catch(e => {});
-        let ban = await client.utils.addBan(client, con, userid, reason, proof, interaction.user.id);
-        if(!ban) return interaction.reply({ content: "Failed to ban user.", ephemeral: true }).catch(e => {});
-        await interaction.reply({ content: "User has been banned.", ephemeral: true }).catch(e => {});
-    });
-
-};
-
-exports.info = {
-    name: 'ban',
-    description: 'Ban a user in the database.',
-    options: [
-        {
-            name: 'userid',
-            description: 'The ID of the user to ban.',
-            required: true,
-            type: 'STRING'
-        },
-        {
-            name: 'reason',
-            description: 'The reason to ban this user in the database.',
-            required: true,
-            type: 'STRING'
-        },
-        {
-            name: 'proof',
-            description: 'An image link providing proof of this reason.',
-            required: true,
-            type: 'STRING'
-        }
-    ]
+async function run(client, db, interaction) {
+    if (!await isStaff(db, interaction.user.id)) throw new RequestError(403, 'This operation requires database staff access.');
+    if (!interaction.options.getBoolean('confirm', true)) throw new RequestError(400, 'Confirm the global moderation action.');
+    const userId = interaction.options.getString('userid', true);
+    const add = interaction.commandName === 'ban';
+    const details = add ? {
+        reason: interaction.options.getString('reason', true), proof: interaction.options.getString('proof', true),
+    } : {};
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const ban = await changeBan(db, interaction.user.id, userId, add, details);
+    await postBan(client, db, ban, add);
+    await interaction.editReply(`Global ban #${ban.banid} ${add ? 'created' : 'removed'}.`);
 }
+
+const user = { name: 'userid', description: 'Discord user ID', type: ApplicationCommandOptionType.String, required: true };
+const confirm = { name: 'confirm', description: 'Confirm this global action', type: ApplicationCommandOptionType.Boolean, required: true };
+
+module.exports = {
+    run, info: { name: 'ban', description: 'Ban a user in the global database.', options: [
+        user, { name: 'reason', description: 'Reason for the ban', type: ApplicationCommandOptionType.String, required: true },
+        { name: 'proof', description: 'Evidence URL', type: ApplicationCommandOptionType.String, required: true }, confirm,
+    ] },
+    unban: { run, info: { name: 'unban', description: 'Remove a global database ban.', options: [user, confirm] } },
+};

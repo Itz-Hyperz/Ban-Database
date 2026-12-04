@@ -26,11 +26,15 @@
 
         <div class="container text-white text-center container1">
             <div class="section-label">Profile</div>
-            <h1 class="worksans section-title" style="font-size: 1.75rem;">My Account</h1>
+            <h1 class="section-title-compact worksans section-title">My Account</h1>
             <p class="section-desc">View your account status and manage your guilds.</p>
 
-            <h3 class="worksans" style="font-weight: 600; font-size: 1.05rem; color: var(--text-secondary);">Banned Status</h3>
-            <p id="<%= convert(banned) %>" style="font-size: 1.15rem; margin-bottom: 1rem;"><%= convert(banned) %></p>
+            <h3 class="account-status-heading worksans">Banned Status</h3>
+            <form method="post" action="/auth/logout" class="mb-3">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="submit" class="btn btn-outline-light btn-sm">Sign out</button>
+            </form>
+            <p id="<%= convert(banned) %>" class="account-status"><%= convert(banned) %></p>
             <% if(isStaff) { %>
                 <a class="btn btn-primary" href="/staff">Staff Panel</a>
             <% }; %>
@@ -44,9 +48,9 @@
             <div class="row justify-content-center g-4">
                 <% guilds.forEach(function(guild) { %>
                     <div class="col-sm-3 text-white text-center">
-                        <img class="<%= guild.imgstyle %>" src="https://cdn.discordapp.com/icons/<%= guild.data.id %>/<%= guild.data.icon %>" style="height: 7rem; width: 7rem; border-radius: 50% !important; border-style: solid; border-width: 2px; object-fit: cover;">
-                        <p style="margin-top: 0.6em; font-size: 1.05em; font-weight: 600;"><%= guild.data.name %></p>
-                        <a class="btn <%= guild.btn %> <%= guild.style %>" href="<%= guild.link %>" target="<%= guild.target %>"><%= guild.button %></a>
+                        <% if (guild.data.icon) { %><img alt="" class="guild-avatar <%= guild.imgstyle %>" src="https://cdn.discordapp.com/icons/<%= guild.data.id %>/<%= guild.data.icon %>"><% } %>
+                        <p class="guild-name"><%= guild.data.name %></p>
+                        <a class="btn <%= guild.btn %> <%= guild.style %>" href="<%= guild.link %>" target="<%= guild.target %>" rel="noopener noreferrer"><%= guild.button %></a>
                     </div>
                 <% }); %>
             </div>
@@ -55,9 +59,9 @@
 
             <div class="customDiv">
                 <% if(!myAppeals || !myAppeals.length) { %>
-                    <p class="text-white" style="margin-top: 1.5em;">You have not submitted any appeals yet.</p>
+                    <p class="record-list-empty text-white">You have not submitted any appeals yet.</p>
                 <% } else { %>
-                <h2 class="worksans" style="font-weight: 700;">Submitted Appeals</h2>
+                <h2 class="fw-bold worksans">Submitted Appeals</h2>
                 <p>You have submitted <strong><%= myAppeals.length %></strong> appeal<%= myAppeals.length === 1 ? '' : 's' %>.</p>
                 <table class="table table-bordered border-gray text-white">
                     <thead>
@@ -75,7 +79,7 @@
                                 <td>
                                     <code><%= appeal.userid %></code>
                                 </td>
-                                <td style="max-width: 320px; word-break: break-word;">
+                                <td class="record-cell">
                                     <%= convert(appeal.status) %>
                                 </td>
                                 <td class="text-end">
@@ -89,6 +93,9 @@
             </div>
         </div>
 
+        <% if (nextBefore) { %>
+            <div class="text-center mb-3"><a href="?before=<%= nextBefore %>">Older records</a></div>
+        <% } %>
         <%- include('_footer', { config: config }) %>
     </body>
 </html>

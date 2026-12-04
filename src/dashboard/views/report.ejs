@@ -17,11 +17,12 @@
         <div class="container text-white container1">
             <div class="text-center">
                 <div class="section-label">Moderation</div>
-                <h1 class="worksans section-title" style="font-size: 1.75rem;">Create A Report</h1>
+                <h1 class="section-title-compact worksans section-title">Create A Report</h1>
                 <p class="section-desc">Fill out the information below to file a report.</p>
             </div>
 
             <form method="post" action="/backend/create/report" class="form-centered">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                 <div class="mb-3">
                     <label class="worksans" for="userid">Discord User ID</label>
                     <input type="text" class="form-control text-white text-center" name="userid" id="userid" placeholder="Discord User ID..." required>
@@ -31,7 +32,7 @@
                     <textarea class="form-control text-white text-center" name="reason" id="reason" rows="4" required></textarea>
                 </div>
                 <div class="mb-3">
-                    <label class="worksans" for="proof">IMGUR album of FULL SCREEN screenshots (No links to Discord or other sites)</label>
+                    <label class="worksans" for="proof">Evidence links (include full-screen screenshots)</label>
                     <textarea class="form-control text-white text-center" name="proof" id="proof" rows="2" required></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary">Submit Report</button>

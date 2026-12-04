@@ -1,14 +1,9 @@
-module.exports = async function(client, con, guild) {
-    await client.utils.guildRemove(client, con, guild.id);
-    if(client.config.guildLogs == "") return;
-    let embed = new client.discord.MessageEmbed()
-    .setColor('#041014')
-    .setTitle('📤 Guild Left!')
-    .setDescription(`**○ Name:** ${guild.name}\n**○ Id:** \`${guild.id}\``)
-    .setTimestamp()
-    .setFooter({ text: '❤️ Ban DB - Hyperz#0001' })
-    let channel = await client.channels.cache.get(client.config.guildLogs)
-    if(channel != undefined) {
-        await channel.send({ embeds: [embed] }).catch(function(e) { if(client?.config?.debugmode) console.log(e) });
-    };
+const { serviceLog } = require('../discord-access');
+module.exports = async (client, db, guild) => {
+    if (!guild.available) return;
+    await db.transaction(async tx => {
+        await tx.run('DELETE FROM ban_enforcement WHERE guildid = ?', [guild.id]);
+        await tx.run('DELETE FROM guilds WHERE guildid = ?', [guild.id]);
+    });
+    await serviceLog(client, client.config.guildLogs, { content: `Bot left guild ${guild.id}.` });
 };

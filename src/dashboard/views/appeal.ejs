@@ -17,11 +17,12 @@
         <div class="container text-white container1">
             <div class="text-center">
                 <div class="section-label">Moderation</div>
-                <h1 class="worksans section-title" style="font-size: 1.75rem;">Submit An Appeal</h1>
+                <h1 class="section-title-compact worksans section-title">Submit An Appeal</h1>
                 <p class="section-desc">Fill out the information below to submit an appeal.</p>
             </div>
 
             <form method="post" action="/backend/create/appeal" class="form-centered">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                 <div class="mb-3">
                     <label class="worksans" for="reason">Appeal Reason</label>
                     <textarea class="form-control text-white text-center" name="reason" id="reason" rows="4" required></textarea>

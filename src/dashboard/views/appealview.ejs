@@ -31,7 +31,7 @@
         <br>
         <div class="container text-white text-center container1">
             <br>
-            <h1 class="worksans" style="font-weight: 700;">Appeal #<code><%= appeal.appealid %></code></h1>
+            <h1 class="fw-bold worksans">Appeal #<code><%= appeal.appealid %></code></h1>
             <p>Detailed information for this appeal. (Status: <%= convert(appeal.status) %>)</p>
             <a class="btn btn-outline-primary btn-sm" href="/appeals">← Back to My Appeals</a>
             <div class="modded-hr">
@@ -42,20 +42,24 @@
                     <br>
                     <h2 class="worksans">Appeal Id: <code><%= appeal.appealid %></code></h2>
                     <p>Below you will find more information on this appeal.</p>
-                    <div style="width: 90%; margin-left: auto; margin-right: auto;">
+                    <div class="record-divider">
                         <hr>
                     </div>
                     <div class="row justify-content-center">
                         <div class="col-lg-12">
-                            <div class="worksans" style="font-size: 1.4em; margin-bottom: 1em;">
-                                <p style="font-weight: 700; margin-bottom: 0;">User Information</p>
+                            <div class="record-block worksans">
+                                <p class="record-label">User Information</p>
                                 <code><%= appeal.userid %></code>
                                 <br>
-                                <a href="https://discord.com/users/<%= appeal.userid %>" target="_blank" class="btn btn-sm btn-primary" style="margin-top: 0.4em;">Open Profile</a>
+                                <a href="https://discord.com/users/<%= appeal.userid %>" target="_blank" rel="noopener noreferrer" class="profile-link btn btn-sm btn-primary">Open Profile</a>
                             </div>
-                            <div class="worksans" style="font-size: 1.4em; margin-bottom: 1em;">
-                                <p style="font-weight: 700; margin-bottom: 0;">Reason</p>
-                                <code style="white-space: pre-wrap; word-break: break-word; display: block; text-align: left; padding: 0.5em;"><%= appeal.reason %></code>
+                            <div class="record-block worksans">
+                                <p class="record-label">Reason</p>
+                                <code class="record-reason"><%= appeal.reason %></code>
+                                <% if (appeal.decision_reason) { %>
+                                    <p class="mt-3">Decision reason</p>
+                                    <code><%= appeal.decision_reason %></code>
+                                <% } %>
                             </div>
                         </div>
                     </div>

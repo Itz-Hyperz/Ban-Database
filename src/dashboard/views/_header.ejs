@@ -1,5 +1,4 @@
-<!-- Bootstrap CSS -->
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.0-beta1/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-0evHe/X+R7YkIZDRvuzKMRqM+OrBnVFBL6DOitfPri4tjfHxaWutUpFmBp4vmVor" crossorigin="anonymous">
+<link rel="stylesheet" href="/assets/bootstrap.min.css">
 
 <!-- Google Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -8,26 +7,16 @@
 
 <!-- Custom Styling & Scripts -->
 <link rel="stylesheet" href="/assets/main.css">
+<link rel="stylesheet" href="/assets/theme.css">
+<script src="/assets/bootstrap.bundle.min.js" defer></script>
 <link rel="stylesheet" href="https://use.fontawesome.com/releases/v6.1.1/css/all.css">
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.0-beta1/dist/js/bootstrap.bundle.min.js" integrity="sha384-pprn3073KE6tl6bjs2QrFaJGz5/SUsLqktiwsUTF55Jfv3qYSDhgCecCxMW52nD2" crossorigin="anonymous" defer></script>
 
-<style>
-    .themeColor {
-        color: <%= config.themeColor %> !important;
-    }
-    .hoverA {
-        color: white !important;
-        transition: color .3s ease-in-out !important;
-    }
-    .hoverA:hover {
-        color: <%= config.themeColor %> !important;
-    }
-</style>
+
 
 <nav class="navbar navbar-expand-lg">
     <div class="container-fluid">
       <a class="navbar-brand" href="/">
-        <img src="/assets/logo.png" alt="Protect The Devs" onerror="this.style.display='none'">
+        <img src="/assets/logo.png" alt="Protect The Devs">
         <%= config.website.siteSlogan || config.website.siteName || 'Protect The Devs' %>
       </a>
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
@@ -42,7 +31,7 @@
             <a class="nav-link" href="/search">Search</a>
           </li>
           <li class="nav-item">
-            <a class="nav-link" href="https://boss.software/discord" target="_blank">Discord</a>
+            <a class="nav-link" href="https://boss.software/discord" target="_blank" rel="noopener noreferrer">Discord</a>
           </li>
           <li class="nav-item">
             <a class="nav-link" href="/account">Account</a>

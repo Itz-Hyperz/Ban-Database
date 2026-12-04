@@ -769,3 +769,20 @@ table {
         max-width: 100%;
     }
 }
+
+/* Dashboard text and record layouts */
+.account-status { font-size: 1.15rem; margin-bottom: 1rem; }
+.account-status-heading { font-weight: 600; font-size: 1.05rem; color: var(--text-secondary); }
+.error-detail { color: var(--text-secondary); max-width: 420px; margin-bottom: 2rem; }
+.guild-avatar { height: 7rem; width: 7rem; border-radius: 50% !important; border-style: solid; border-width: 2px; object-fit: cover; }
+.guild-name { margin-top: 0.6em; font-size: 1.05em; font-weight: 600; }
+.profile-link { margin-top: 0.4em; }
+.record-block { font-size: 1.4em; margin-bottom: 1em; }
+.record-cell { max-width: 320px; word-break: break-word; }
+.record-divider { width: 90%; margin-left: auto; margin-right: auto; }
+.record-label { font-weight: 700; margin-bottom: 0; }
+.record-list-description { color: var(--text-secondary); margin-bottom: 1rem; }
+.record-list-empty { margin-top: 1.5em; }
+.record-list-heading { font-weight: 700; font-size: 1.2rem; }
+.record-reason { white-space: pre-wrap; word-break: break-word; display: block; text-align: left; padding: 0.5em; }
+.section-title-compact { font-size: 1.75rem; }

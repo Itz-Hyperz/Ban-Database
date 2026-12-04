@@ -27,11 +27,12 @@
         <div class="container text-white bg-third container1">
             <div class="text-center">
                 <div class="section-label">Guild</div>
-                <h1 class="worksans section-title" style="font-size: 1.75rem;">Manage Guild</h1>
+                <h1 class="section-title-compact worksans section-title">Manage Guild</h1>
                 <p class="section-desc">Edit the settings for your guild.</p>
             </div>
 
             <form method="post" action="/backend/guild/update/<%= guild.guildid %>" class="form-centered">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                 <div class="mb-3">
                     <label class="worksans" for="autobans">Toggle Auto-Bans</label>
                     <select name="autobans" id="autobans" class="form-select text-center text-white mx-auto" aria-label="Toggle Auto-Bans">
@@ -51,9 +52,9 @@
                 <div class="mb-3">
                     <label class="worksans" for="logging">Logging Channel</label>
                     <select name="logging" class="form-select text-center text-white mx-auto" aria-label="Set Logging Channel">
-                        <option value="<%= selectedChan.id %>" selected><%= selectedChan.name %></option>
+                        <option value="none" <%= selectedChan.id === "none" ? "selected" : "" %>>None</option>
                         <% channels.forEach(function(channel) { %>
-                        <option value="<%= channel.id %>"><%= channel.name %></option>
+                        <option value="<%= channel.id %>" <%= channel.id === selectedChan.id ? "selected" : "" %>><%= channel.name %></option>
                         <% }); %>
                     </select>
                 </div>

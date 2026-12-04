@@ -1,12 +1,9 @@
-exports.run = async function(client, con, interaction, data) {
-    let embed = new client.discord.MessageEmbed()
-    .setAuthor({ name: interaction.user.tag, iconURL: interaction.user.displayAvatarURL({ dynamic: true }) })
-    .setColor(client.config.themeColor || '#FFFFFF')
-    .setDescription(client.pages[client.pages.length - 1])
-    await interaction.reply({ embeds: [embed], ephemeral: client.config.commands.ephemeral });
-};
+const { MessageFlags } = require('discord.js');
+const { baseEmbed } = require('../../notifications');
 
-exports.info = {
-    name: 'credits',
-    description: 'View the credits for this bot!'
-}
+exports.run = async (client, db, interaction) => {
+    await interaction.reply({ embeds: [baseEmbed(client, 'Credits').setDescription(
+        'Created by Hyperz, LouDawg, Joe Mama, Jordan2139 and Sandwich.')],
+        ...(client.config.commands.ephemeral && { flags: MessageFlags.Ephemeral }) });
+};
+exports.info = { name: 'credits', description: 'View the creators of this bot.' };

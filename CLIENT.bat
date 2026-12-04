@@ -1,16 +1,20 @@
-:: This file was made by anusO1#6969
 @echo off
-color 0a
+setlocal
+cd /d "%~dp0"
 echo Ban Database
 echo 1. Start
-echo 2. Install
-echo Select one: 
-set /p selection=
-if %selection% == 1 goto start
-if %selection% == 2 goto install
-:start
-echo Starting bot...
-start powershell -noexit -command "node main.js"
+echo 2. Install dependencies
+echo 3. Run database migrations
+choice /c 123 /n /m "Select one: "
+if errorlevel 3 goto migrate
+if errorlevel 2 goto install
+call npm.cmd start
+exit /b %errorlevel%
+
 :install
-echo Installing bot...
-npm i
+call npm.cmd ci
+exit /b %errorlevel%
+
+:migrate
+call npm.cmd run migrate
+exit /b %errorlevel%

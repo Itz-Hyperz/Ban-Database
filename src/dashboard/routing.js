@@ -1,441 +1,244 @@
-const passport = require('passport');
-const multer = require('multer');
-const bodyParser = require('body-parser');
-const session  = require('express-session');
-const express = require("express");
-const DiscordStrategy = require('passport-discord-faxes').Strategy;
-const backend = require('./backend.js');
+const path = require('node:path');
+const express = require('express');
+const helmet = require('helmet');
+const ipaddr = require('ipaddr.js');
+const { ChannelType, PermissionFlagsBits } = require('discord.js');
+const { id, flag, recordId, evidenceURL, RequestError, log } = require('../security');
+const { rateLimit } = require('../db');
+const { isBanned, isStaff, submit, changeBan } = require('../moderation');
+const { guildSettings, requireGuildOwner, validateLogging, inviteURL } = require('../discord-access');
+const { postReview, postBan } = require('../notifications');
+const { sessionMiddleware, requireAuth, requireCsrf } = require('./session');
+const { oauth } = require('./oauth');
 
-module.exports = async function(client, con, app) {
+const listSize = 50;
+const banFields = 'banid, userid, active, reason, proof, bannedby, COALESCE(CAST(banned_at AS CHAR), bannedat) AS bannedat';
+const beforeId = value => value === undefined ? 2147483648 : recordId(value);
 
-    // Discord Login Passport
-    passport.serializeUser(function(user, done) { done(null, user) });
-    passport.deserializeUser(function(obj, done) { done(null, obj) });
-    passport.use(new DiscordStrategy({
-        clientID: client.config.website.oauthId,
-        clientSecret: client.config.website.oauthToken,
-        callbackURL: `${(client.config.website.domain.endsWith('/') ? client.config.website.domain.slice(0, -1) : client.config.website.domain)}/auth/discord/callback`,
-        scope: ['identify', 'guilds', 'email'],
-        prompt: 'consent'
-    }, function(accessToken, refreshToken, profile, done) {
-        process.nextTick(function() {
-            return done(null, profile);
-        });
-    }));
+function pageLimit(value) {
+    if (value === undefined) return listSize;
+    const count = recordId(value);
+    if (count > 100) throw new RequestError(400, 'Limit must be between 1 and 100.');
+    return count;
+}
 
-    // Express App Initialization
-    var multerStorage = multer.memoryStorage()
-    app.use(multer({ storage: multerStorage }).any());
-    app.use(bodyParser.urlencoded({ extended: false }))
-    app.use(session({
-        secret: 'keyboard cat',
-        resave: false,
-        saveUninitialized: false,
-        cookie: {maxAge: 31556952000},
-    }));
-    app.use(express.json());
-    app.use(passport.initialize());
-    app.use(passport.session());
-    app.use(express.static('public'));
-    app.use('/assets', express.static(__dirname + '/public/assets'))
-    app.use('/evidence', express.static(__dirname + '/public/evidence'))
-    app.set('views', `${__dirname}/views`);
+function ipSubject(req) {
+    const address = ipaddr.process(req.ip);
+    return address.kind() === 'ipv6' ? address.parts.slice(0, 4).join(':') : address.toString();
+}
+
+function createApp(client, db, { fetch = globalThis.fetch, now = Date.now } = {}) {
+    const app = express();
+    const { website, limits } = client.config;
+    const discordOAuth = oauth(db, website, fetch, now);
+    app.disable('x-powered-by');
+    app.set('trust proxy', website.trustedProxies.length ? website.trustedProxies : false);
+    app.set('views', path.join(__dirname, 'views'));
     app.set('view engine', 'ejs');
-    global.logoURL = client.user.avatarURL({ dynamic: true });
+    app.locals.config = { themeColor: client.config.themeColor, website: {
+        siteName: website.siteName, siteSlogan: website.siteSlogan, siteFooter: website.siteFooter,
+        siteDescription: website.siteDescription,
+    } };
 
-    // Main Routing
-    app.get('/', async function(req, res) {
-        await con.query(`SELECT * FROM bannedusers WHERE active=true`, async (err, row) => {
-            if(err) throw err;
-            res.render('index.ejs', { config: client.config, guildcount: client.guilds.cache.size.toLocaleString(), bancount: row.length.toLocaleString() || 0, usercount: client.users.cache.size.toLocaleString() });
-        });
+    app.use(helmet({
+        strictTransportSecurity: website.production ? undefined : false,
+        referrerPolicy: { policy: 'no-referrer' },
+        contentSecurityPolicy: { directives: {
+            defaultSrc: ["'self'"], scriptSrc: ["'self'"],
+            styleSrc: ["'self'", 'https://fonts.googleapis.com', 'https://use.fontawesome.com'],
+            styleSrcAttr: ["'none'"], fontSrc: ["'self'", 'https://fonts.gstatic.com', 'https://use.fontawesome.com'],
+            imgSrc: ["'self'", 'https://cdn.discordapp.com'], connectSrc: ["'self'"],
+            frameAncestors: ["'none'"], formAction: ["'self'"],
+            upgradeInsecureRequests: website.production ? [] : null,
+        } },
+    }));
+    app.get('/assets/bootstrap.min.css', (req, res) => res.sendFile(require.resolve('bootstrap/dist/css/bootstrap.min.css')));
+    app.get('/assets/bootstrap.bundle.min.js', (req, res) => res.sendFile(require.resolve('bootstrap/dist/js/bootstrap.bundle.min.js')));
+    app.get('/assets/theme.css', (req, res) => res.type('css').send(
+        '.themeColor,.hoverA:hover{color:' + client.config.themeColor + ' !important}'));
+    app.use('/assets', express.static(path.join(__dirname, 'public/assets'), { index: false }));
+    app.use((req, res, next) => {
+        res.set('Cache-Control', 'no-store');
+        if (/^multipart\//i.test(req.get('content-type') || '')) {
+            throw new RequestError(415, 'This service does not accept uploads.');
+        }
+        next();
+    });
+    app.use(express.urlencoded({ extended: false, limit: '12kb', parameterLimit: 20 }));
+    app.use(express.json({ limit: '12kb', strict: true }));
+    app.use(sessionMiddleware(db, website, now));
+
+    const limit = (bucket, byAccount = false) => async (req, res, next) => {
+        const subject = byAccount ? req.session.user.id : ipSubject(req);
+        const scope = byAccount && ['report', 'appeal'].includes(bucket) ? 'submission:' : 'web:';
+        await rateLimit(db, scope + bucket, subject, limits[bucket], now());
+        next();
+    };
+
+    const requireStaff = async (req, res, next) => {
+        if (!await isStaff(db, req.session.user.id)) throw new RequestError(403, 'This operation requires database staff access.');
+        next();
+    };
+    const csrf = requireCsrf(website.domain);
+    const authenticate = [requireAuth, limit('account', true)];
+    const requireGuild = async (req, res, next) => {
+        req.managedGuild = await requireGuildOwner(client, req.params.guildid, req.session.user.id);
+        next();
+    };
+
+    app.get('/', async (req, res) => {
+        const { count } = await db.one('SELECT COUNT(*) AS count FROM bannedusers WHERE active = 1');
+        res.render('index', { guildcount: client.guilds.cache.size.toLocaleString(), bancount: Number(count).toLocaleString(),
+            usercount: client.users.cache.size.toLocaleString() });
     });
 
-    app.get('/search', async function(req, res) {
-        res.render('search.ejs', { config: client.config, response: false });
-    });
+    app.get('/auth/discord', limit('auth'), discordOAuth.start);
+    app.get('/auth/discord/callback', limit('auth'), discordOAuth.callback);
+    app.post('/auth/logout', requireAuth, csrf, discordOAuth.logout);
 
-    app.get('/report', backend.checkAuth, async function(req, res) {
-        res.render('report.ejs', { config: client.config });
+    app.get('/search', (req, res) => res.render('search', { response: false }));
+    const validateLookup = (req, res, next) => {
+        req.lookupId = id(req.method === 'POST' ? req.body?.userid : req.params.userid);
+        next();
+    };
+    app.post('/backend/search', validateLookup, limit('search'), async (req, res) => {
+        const userId = req.lookupId;
+        res.render('search', { response: true, userId, active: await isBanned(db, userId) });
     });
+    app.get(['/api/checkuser/:userid', '/firewallgg/checkuser/:userid'], validateLookup, limit('search'), async (req, res) => {
+        const userId = req.lookupId;
+        const active = await isBanned(db, userId);
+        res.json(active ? { active, userid: userId } : { active });
+    });
+    app.get('/api', (req, res) => res.render('api'));
+    const exportPage = async (req, res) => {
+        const cursor = beforeId(req.query.before);
+        const count = pageLimit(req.query.limit);
+        const rows = req.params.userid
+            ? await db.run(`SELECT ${banFields} FROM bannedusers WHERE userid = ? AND banid < ? ORDER BY banid DESC LIMIT ?`,
+                [id(req.params.userid), cursor, count + 1])
+            : await db.run(`SELECT ${banFields} FROM bannedusers WHERE banid < ? ORDER BY banid DESC LIMIT ?`, [cursor, count + 1]);
+        const items = rows.slice(0, count).map(row => ({ ...row, active: Boolean(row.active), proof: evidenceURL(row.proof) }));
+        res.json({ items, nextBefore: rows.length > count ? items.at(-1).banid : null });
+    };
+    app.get(['/api/fetchallbans', '/api/banhistory/:userid'], authenticate, requireStaff, limit('search'), exportPage);
 
-    app.get('/reports', backend.checkAuth, async function(req, res) {
-        await con.query(`SELECT * FROM reports WHERE reportedby="${req.session.passport.user.id}" ORDER BY reportid DESC`, async function(err, row) {
-            if(err) throw err;
-            const reports = row || [];
-            res.render('reports.ejs', { config: client.config, reports: reports });
-        });
+    app.get('/report', authenticate, (req, res) => res.render('report'));
+    app.get('/appeal', authenticate, async (req, res) => {
+        if (!await isBanned(db, req.session.user.id)) throw new RequestError(403, 'You must have an active ban to appeal.');
+        res.render('appeal');
     });
-
-    app.get('/reports/:reportid', backend.checkAuth, async function(req, res) {
-        if(!req.params.reportid || isNaN(Number(req.params.reportid))) return res.redirect('/reports');
-        const reportId = Number(String(req.params.reportid).replaceAll("'", "").replaceAll('"', '').replaceAll("`", ""));
-        await con.query(`SELECT * FROM reports WHERE reportid=${reportId} AND reportedby="${req.session.passport.user.id}"`, async function(err, row) {
-            if(err) throw err;
-            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You can only view reports that you submitted." });
-            res.render('reportview.ejs', { config: client.config, report: row[0] });
-        });
-    });
-
-    app.get('/appeal', backend.checkAuth, async function(req, res) {
-        await con.query(`SELECT * FROM bannedusers WHERE userid="${req.session.passport.user.id}" AND active=true`, async function(err, row) {
-            if(err) throw err;
-            if(row[0]) {
-                res.render('appeal.ejs', { config: client.config });
-            } else {
-                res.render('403.ejs', { config: client.config, error: "You must be banned in order to create an appeal." });
-            };
-        });
-    });
-    
-    app.get('/appeals/:appealid', backend.checkAuth, async function(req, res) {
-        if(!req.params.appealid || isNaN(Number(req.params.appealid))) return res.redirect('/account');
-        const appealId = Number(String(req.params.appealid).replaceAll("'", "").replaceAll('"', '').replaceAll("`", ""));
-        await con.query(`SELECT * FROM appeals WHERE appealid=${appealId} AND userid="${req.session.passport.user.id}"`, async function(err, row) {
-            if(err) throw err;
-            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You can only view appeals that you submitted." });
-            res.render('appealview.ejs', { config: client.config, appeal: row[0] });
-        });
-    });
-
-    app.get('/staff', backend.checkAuth, async function(req, res) {
-        await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You are not a member of the staff team in this database." });
-            await con.query(`SELECT * FROM bannedusers WHERE active=true`, async function(err, row) {
-                if(err) throw err;
-                let bans = row || [];
-                res.render('staff.ejs', { config: client.config, bans: bans });
+    for (const kind of ['report', 'appeal']) {
+        app.post('/backend/create/' + kind, authenticate, csrf, limit(kind, true), async (req, res) => {
+            const entry = await submit(db, kind, req.session.user.id, {
+                userId: req.body?.userid, reason: req.body?.reason, proof: req.body?.proof,
             });
+            await postReview(client, kind, entry);
+            res.redirect(303, `/${kind}s/${entry.recordId}`);
         });
-    });
+    }
 
-    app.get('/account', backend.checkAuth, async function(req, res) {
-        await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
-            if(err) throw err;
-            let staff;
-            if(row[0]) {
-                staff = true;
-            } else {
-                staff = false;
-            };
-            await con.query(`SELECT * FROM appeals WHERE userid="${req.session.passport.user.id}"`, async function(err, row) {
-                if(err) throw err;
-                let myAppeals = row || [];
-                await con.query(`SELECT * FROM bannedusers WHERE userid="${req.session.passport.user.id}" AND active=true`, async function(err, row) {
-                    if(err) throw err;
-                    let guilds = [];
-                    await req.session.passport.user.guilds.forEach(async function(guild) {
-                        if(guild.owner) {
-                            let check = await client.guilds.cache.get(guild.id);
-                            if(!check) {
-                                let j = {
-                                    button: "Invite Me",
-                                    style: "guild-invite",
-                                    imgstyle: "imgguildstyle-invite",
-                                    btn: "btn-success",
-                                    target: "_blank",
-                                    link: `https://discord.com/api/oauth2/authorize?client_id=${client.user.id}&permissions=8&scope=bot%20applications.commands`,
-                                    data: guild
-                                };
-                                guilds.push(j);
-                            } else {
-                                let j = {
-                                    button: "Manage Guild",
-                                    style: "guild-manage",
-                                    imgstyle: "imgguildstyle-manage",
-                                    btn: "btn-primary",
-                                    target: "",
-                                    link: `/guild/${guild.id}`,
-                                    data: guild
-                                };
-                                guilds.push(j);
-                            };
-                        };
-                    });
-                    if(row[0]) { 
-                        res.render('account.ejs', { config: client.config, isStaff: staff, guilds: guilds, banned: true, ban: row[0], myAppeals: myAppeals });
-                    } else {
-                        res.render('account.ejs', { config: client.config, isStaff: staff, guilds: guilds, banned: false, myAppeals: myAppeals });
-                    };
-                });
-            });
+    app.get('/reports', authenticate, async (req, res) => {
+        const rows = await db.run(`SELECT reportid, userid, status FROM reports WHERE reportedby = ? AND reportid < ?
+            ORDER BY reportid DESC LIMIT ?`, [req.session.user.id, beforeId(req.query.before), listSize + 1]);
+        res.render('reports', { reports: rows.slice(0, listSize), nextBefore: rows.length > listSize ? rows[listSize - 1].reportid : null });
+    });
+    app.get('/reports/:reportid', authenticate, async (req, res) => {
+        const report = await db.one(`SELECT reportid, userid, status, reason, proof, decision_reason FROM reports
+            WHERE reportid = ? AND reportedby = ?`, [recordId(req.params.reportid), req.session.user.id]);
+        if (!report) throw new RequestError(403, 'You can only view your own reports.');
+        const links = (report.proof || '').split(/\s+/).slice(0, 5).map(evidenceURL).filter(Boolean);
+        res.render('reportview', { report, links });
+    });
+    app.get('/appeals/:appealid', authenticate, async (req, res) => {
+        const appeal = await db.one(`SELECT appealid, userid, status, reason, decision_reason FROM appeals
+            WHERE appealid = ? AND userid = ?`, [recordId(req.params.appealid), req.session.user.id]);
+        if (!appeal) throw new RequestError(403, 'You can only view your own appeals.');
+        res.render('appealview', { appeal });
+    });
+    app.get('/account', authenticate, async (req, res) => {
+        const user = req.session.user;
+        const [staff, banned, rows] = await Promise.all([
+            isStaff(db, user.id), isBanned(db, user.id),
+            db.run(`SELECT appealid, userid, status FROM appeals WHERE userid = ? AND appealid < ? ORDER BY appealid DESC LIMIT ?`,
+                [user.id, beforeId(req.query.before), listSize + 1]),
+        ]);
+        const guilds = user.guilds.map(guild => {
+            const installed = client.guilds.cache.has(guild.id);
+            return { data: guild, button: installed ? 'Manage Guild' : 'Invite Me', btn: installed ? 'btn-primary' : 'btn-success',
+                link: installed ? '/guild/' + guild.id : inviteURL(client.user.id), target: installed ? '_self' : '_blank',
+                style: installed ? 'guild-manage' : 'guild-invite', imgstyle: installed ? 'imgguildstyle-manage' : 'imgguildstyle-invite' };
         });
+        res.render('account', { isStaff: staff, banned, guilds, myAppeals: rows.slice(0, listSize),
+            nextBefore: rows.length > listSize ? rows[listSize - 1].appealid : null });
     });
 
-    app.get('/guild/:guildid', backend.checkAuth, async function(req, res) {
-        if(!req.params.guildid) return res.redirect('/account');
-        let check = await client.guilds.cache.get(req.params.guildid);
-        if(!check) return res.redirect(`https://discord.com/api/oauth2/authorize?client_id=${client.user.id}&permissions=8&scope=bot%20applications.commands`);
-        let auth = false;
-        await req.session.passport.user.guilds.forEach(async function(guild) {
-            if(guild.id == req.params.guildid && guild.owner == true) {
-                auth = true;
-            };
-        });
-        if(!auth) return res.redirect('/account');
-        req.params.guildid = await req.params.guildid.replaceAll("'", "").replaceAll('"', '').replaceAll("`", "");
-        await con.query(`SELECT * FROM guilds WHERE guildid="${req.params.guildid}"`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) return res.redirect(`https://discord.com/api/oauth2/authorize?client_id=${client.user.id}&permissions=8&scope=bot%20applications.commands`);
-            let selectedChan = {
-                id: row[0].logging,
-                name: "Not Selected..."
-            };
-            let channels = [];
-            await check.channels.cache.forEach(function(channel) {
-                if(channel.type == "GUILD_TEXT") {
-                    if(channel.id == row[0].logging) selectedChan.name = channel.name;
-                    let j = {
-                        name: channel.name,
-                        id: channel.id
-                    };
-                    channels.push(j);
-                }
-            });
-            res.render('guild.ejs', { config: client.config, guild: row[0], channels: channels, selectedChan: selectedChan });
-        });
+    app.get('/guild/:guildid', authenticate, requireGuild, async (req, res) => {
+        const guild = req.managedGuild;
+        const settings = await db.one('SELECT guildid, autobans, autounbans, logging FROM guilds WHERE guildid = ?', [guild.id]) ||
+            { guildid: guild.id, autobans: 0, autounbans: 0, logging: 'none' };
+        const [cached, bot] = await Promise.all([guild.channels.fetch(), guild.members.fetchMe({ force: true })]);
+        const channels = cached.filter(channel => channel?.guildId === guild.id &&
+            [ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type) &&
+            channel.permissionsFor(bot)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks]));
+        res.render('guild', { guild: settings, channels: [...channels.values()],
+            selectedChan: { id: channels.has(settings.logging) ? settings.logging : 'none' } });
+    });
+    app.post('/backend/guild/update/:guildid', authenticate, csrf, requireGuild, async (req, res) => {
+        const guild = req.managedGuild;
+        const autobans = flag(req.body?.autobans);
+        const autounbans = flag(req.body?.autounbans);
+        const logging = await validateLogging(guild, req.body?.logging);
+        await guildSettings(db, guild.id);
+        await db.run('UPDATE guilds SET autobans = ?, autounbans = ?, logging = ? WHERE guildid = ?',
+            [autobans, autounbans, logging, guild.id]);
+        res.redirect(303, '/guild/' + guild.id);
     });
 
-    app.post('/backend/guild/update/:guildid', backend.checkAuth, async function(req, res) {
-        if(!req.params.guildid) return res.redirect('/account');
-        let check = await client.guilds.cache.get(req.params.guildid);
-        if(!check) return res.redirect(`https://discord.com/api/oauth2/authorize?client_id=${client.user.id}&permissions=8&scope=bot%20applications.commands`);
-        let auth = false;
-        await req.session.passport.user.guilds.forEach(async function(guild) {
-            if(guild.id == req.params.guildid && guild.owner == true) {
-                auth = true;
-            };
-        });
-        if(!auth) return res.redirect('/account');
-        req.params.guildid = await req.params.guildid.replaceAll("'", "").replaceAll('"', '').replaceAll("`", "");
-        req.body.autobans = Number(await req.body.autobans.replaceAll("'", "").replaceAll('"', '').replaceAll("`", ""));
-        req.body.autounbans = Number(await req.body.autounbans.replaceAll("'", "").replaceAll('"', '').replaceAll("`", ""));
-        req.body.logging = await req.body.logging.replaceAll("'", "").replaceAll('"', '').replaceAll("`", "");
-        if(isNaN(req.body.autobans) || isNaN(req.body.autounbans)) return res.redirect('/account');
-        await con.query(`UPDATE guilds SET autobans=${req.body.autobans}, autounbans=${req.body.autounbans}, logging="${req.body.logging}" WHERE guildid="${req.params.guildid}"`, async (err, row) => {
-            if(err) throw err;
-        });
-        await res.redirect('/account');
+    app.get('/staff', authenticate, requireStaff, async (req, res) => {
+        const rows = await db.run(`SELECT ${banFields} FROM bannedusers WHERE active = 1 AND banid < ? ORDER BY banid DESC LIMIT ?`,
+            [beforeId(req.query.before), listSize + 1]);
+        const bans = rows.slice(0, listSize).map(ban => ({ ...ban, proof: evidenceURL(ban.proof) }));
+        res.render('staff', { bans, nextBefore: rows.length > listSize ? bans.at(-1).banid : null });
+    });
+    app.post('/backend/bans/add', authenticate, csrf, requireStaff, async (req, res) => {
+        if (req.body?.confirm !== 'yes') throw new RequestError(400, 'Confirm the global ban.');
+        const ban = await changeBan(db, req.session.user.id, req.body.userid, true, req.body);
+        await postBan(client, db, ban, true);
+        res.redirect(303, '/staff');
+    });
+    app.post('/backend/bans/remove/:userid', authenticate, csrf, requireStaff, async (req, res) => {
+        if (req.body?.confirm !== 'yes') throw new RequestError(400, 'Confirm removal of the global ban.');
+        const ban = await changeBan(db, req.session.user.id, req.params.userid, false, { expectedBanId: recordId(req.body.banid) });
+        await postBan(client, db, ban, false);
+        res.redirect(303, '/staff');
+    });
+    app.get('/backend/bans/remove/:userid', (req, res) => {
+        res.set('Allow', 'POST');
+        throw new RequestError(405, 'Use the staff panel to remove a global ban.');
     });
 
-    app.post('/backend/search', async function(req, res) {
-        let userid = req.body.userid;
-        if(!userid) return res.render('search.ejs', { config: client.config, response: false });
-        await con.query(`SELECT * FROM bannedusers WHERE userid="${userid}"`, async function(err, row) {
-            if(err) throw err;
-            let sorted = row.sort((a, b) => Number(b.active) - Number(a.active));
-            let bans = sorted;
-            if(!row.length) bans = [];
-            res.render('search.ejs', { config: client.config, response: true, bans: bans });
-        });
+    app.get('/discord', (req, res) => res.redirect('https://github.com/itz-hyperz'));
+    app.get('/hyperz', (req, res) => res.redirect('https://github.com/itz-hyperz'));
+    app.use((req, res) => res.status(404).render('404'));
+
+    app.use((error, req, res, next) => {
+        if (res.headersSent) return next(error);
+        const status = error instanceof RequestError ? error.status
+            : error.type === 'entity.too.large' || error.type === 'parameters.too.many' ? 413
+                : error.type === 'entity.parse.failed' || error instanceof URIError ? 400
+                    : error.status === 415 ? 415 : 500;
+        const message = error instanceof RequestError ? error.message : {
+            500: 'The request could not be completed.', 400: 'Invalid request.', 413: 'Request body is too large.',
+            415: 'Unsupported request content.',
+        }[status];
+        if (status === 500) log('dashboard_request_failed', error, { method: req.method, route: req.route?.path });
+        if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
+        if (req.path.startsWith('/api/') || req.path.startsWith('/firewallgg/')) return res.status(status).json({ error: message });
+        return res.status(status).render('error', { error: message, status });
     });
 
-    app.post('/backend/bans/add', backend.checkAuth, async function(req, res) {
-        await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You are not a member of the staff team in this database." });
-            await client.utils.addBan(client, con, req.body.userid, req.body.reason, req.body.proof, req.session.passport.user.id);
-            res.redirect('/staff');
-        });
-    });
+    return app;
+}
 
-    app.get('/backend/bans/remove/:userid', backend.checkAuth, async function(req, res) {
-        if(!req.params.userid) return res.redirect('/staff');
-        await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You are not a member of the staff team in this database." });
-            await client.utils.removeBan(client, con, req.params.userid, req.session.passport.user.id);
-            res.redirect('/staff');
-        });
-    });
-
-    app.post('/backend/create/report', backend.checkAuth, async function(req, res) {
-        let userid = req.body.userid;
-        let reason = req.body.reason;
-        let proof = req.body.proof;
-
-        let reporter = await client.users.fetch(req.session.passport.user.id)
-        let user = await client.users.fetch(userid)
-
-        if(!user) return res.redirect('/report');
-
-        await con.query(`INSERT INTO reports (status, userid, reason, proof, reportedby) VALUES (0, "${userid}", "${reason}", "${proof}", "${reporter.id}")`, async (err, row) => {
-            if(err) throw err;
-            let reportConfirmEmbed = new client.discord.MessageEmbed()
-            .setColor(client.config.themeColor)
-            .setTitle("Confirm Report")
-            .setThumbnail(client.user.avatarURL({ dynamic: true }))
-            .addFields(
-                { name: "__Reporter Info__", value: `**User Tag:** ||${reporter.tag}||\n**User ID:** [\`${reporter.id}\`](https://discord.com/users/${reporter.id})`, inline: true },
-                { name: "__Defendant Info__", value: `**User Tag:** ||${user.tag}||\n**User ID:** [\`${user.id}\`](https://discord.com/users/${user.id})`, inline: true },
-                { name: "Reason for Report", value: `\`\`\`${reason}\`\`\``, inline: false },
-                { name: "Provided Evidence", value: `${proof.replaceAll(" ", " \n")}`, inline: false },
-            )
-            .setFooter({ text: `Report ID: ${row.insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
-    
-            let buttons = new client.discord.MessageActionRow()
-            .addComponents(
-                new client.discord.MessageButton()
-                    .setCustomId('acceptReport')
-                    .setLabel(`Accept`)
-                    .setStyle('SUCCESS')
-            )
-            .addComponents(
-                new client.discord.MessageButton()
-                    .setCustomId('denyReport')
-                    .setLabel(`Deny`)
-                    .setStyle('DANGER')
-            )
-    
-            await backend.post(client, reportConfirmEmbed, buttons, 'report').catch(e => {});
-            res.redirect('/');
-        });
-    });
-
-    app.post('/backend/create/appeal', backend.checkAuth, async function(req, res) {
-        let reason = req.body.reason;
-        let user = await client.users.fetch(req.session.passport.user.id)
-
-        if(!user) return res.redirect('/appeal');
-
-        await con.query(`INSERT INTO appeals (status, userid, reason) VALUES (0, "${user.id}", "${reason}")`, async (err, row) => {
-            if(err) throw err;
-            let reportConfirmEmbed = new client.discord.MessageEmbed()
-            .setColor(client.config.themeColor)
-            .setTitle("Confirm Appeal")
-            .setThumbnail(client.user.avatarURL({ dynamic: true }))
-            .addFields(
-                { name: "__Defendant Info__", value: `**User Tag:** ||${user.tag}||\n**User ID:** [\`${user.id}\`](https://discord.com/users/${user.id})`, inline: true },
-                { name: "Reason", value: `\`\`\`${reason}\`\`\``, inline: false },
-            )
-            .setFooter({ text: `Appeal ID: ${row.insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
-    
-            let buttons = new client.discord.MessageActionRow()
-            .addComponents(
-                new client.discord.MessageButton()
-                    .setCustomId('acceptAppeal')
-                    .setLabel(`Accept`)
-                    .setStyle('SUCCESS')
-            )
-            .addComponents(
-                new client.discord.MessageButton()
-                    .setCustomId('denyAppeal')
-                    .setLabel(`Deny`)
-                    .setStyle('DANGER')
-            )
-    
-            await backend.post(client, reportConfirmEmbed, buttons, 'appeal').catch(e => {});
-            res.redirect('/');
-        });
-    });
-
-    // API Routing
-    app.get('/api', async function(req, res) {
-        res.render('api.ejs', { config: client.config });
-    });
-
-    app.get('/api/fetchallbans', async function(req, res) {
-        await con.query(`SELECT * FROM bannedusers`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) {
-                // If the user is not banned
-                let json_ = [];
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            } else {
-                // If the user is banned
-                let json_ = row;
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            };
-        });
-    });
-
-    app.get('/api/checkuser/:userid', async function(req, res) {
-        if(!req?.params?.userid) return res.redirect('/');
-        req.params.userid = await req.params.userid.replaceAll('`', '').replaceAll('"', '').replaceAll("'", "");
-        await con.query(`SELECT * FROM bannedusers WHERE userid="${req?.params?.userid}" AND active=true`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) {
-                // If the user is not banned
-                let json_ = {
-                    "active": false, // This means that the user is not banned
-                }
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            } else {
-                // If the user is banned
-                let json_ = {
-                    "active": true,
-                    "userid": row[0].userid,
-                    "reason": row[0].reason,
-                    "proof": row[0].proof || 'None provided...',
-                    "staff": row[0].bannedby,
-                    "time": row[0].bannedat
-                }
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            };
-        });
-    });
-
-    app.get('/api/banhistory/:userid', async function(req, res) {
-        if(!req?.params?.userid) return res.redirect('/');
-        req.params.userid = await req.params.userid.replaceAll('`', '').replaceAll('"', '').replaceAll("'", "");
-        await con.query(`SELECT * FROM bannedusers WHERE userid="${req?.params?.userid}"`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) {
-                // If the user is not banned
-                let json_ = [];
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            } else {
-                // If the user is banned
-                let json_ = row;
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            };
-        });
-    });
-
-    // FierwallGG API
-    app.get('/firewallgg/checkuser/:userid', async function(req, res) {
-        if(!req?.params?.userid) return res.redirect('/');
-        req.params.userid = await req.params.userid.replaceAll('`', '').replaceAll('"', '').replaceAll("'", "");
-        await con.query(`SELECT * FROM bannedusers WHERE userid="${req?.params?.userid}" AND active=true`, async (err, row) => {
-            if(err) throw err;
-            if(!row[0]) {
-                // If the user is not banned
-                let json_ = {
-                    "active": false, // This means that the user is not banned
-                }
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            } else {
-                // If the user is banned
-                let json_ = {
-                    "active": true,
-                    "userid": row[0].userid,
-                    "reason": row[0].reason,
-                    "proof": row[0].proof || 'None provided...',
-                    "time": row[0].bannedat
-                }
-                return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
-            };
-        });
-    });
-
-    // Discord Authentication
-    app.get('/auth/discord', passport.authenticate('discord'));
-    app.get('/auth/discord/callback', passport.authenticate('discord', {failureRedirect: '/'}), async function(req, res) {
-        req.session?.loginRef ? res.redirect(req.session.loginRef) : res.redirect('/');
-        delete req.session?.loginRef
-    });
-
-    // Searched the redirects for the page (must be 1 before 404 page)
-    client.config.website.redirects.forEach(element => {
-        app.get(`/${element.name}`, (req, res) => {
-            res.redirect(element.link);
-        });
-    });
-
-    // MAKE SURE THIS IS LAST FOR 404 PAGE REDIRECT
-    app.get('*', function(req, res){
-        res.render('404.ejs');
-    });
-
-};
+module.exports = { createApp };

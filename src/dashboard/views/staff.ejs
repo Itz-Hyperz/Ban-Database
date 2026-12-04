@@ -26,21 +26,23 @@
 
         <div class="container text-white text-center bg-third container1">
             <div class="section-label">Staff</div>
-            <h1 class="worksans section-title" style="font-size: 1.75rem;">Staff Panel</h1>
+            <h1 class="section-title-compact worksans section-title">Staff Panel</h1>
             <p class="section-desc">Enforce bans and review currently banned users.</p>
 
             <form method="post" action="/backend/bans/add" class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                 <input type="text" class="banform text-white" id="userid" placeholder="User ID" name="userid">
                 <input type="text" class="banform text-white" id="reason" placeholder="Reason" name="reason">
                 <input type="text" class="banform text-white" id="proof" placeholder="Proof (Image Link)" name="proof">
+                <label><input type="checkbox" name="confirm" value="yes" required> Confirm global ban</label>
                 <button type="submit" class="btn btn-primary">Enforce Ban</button>
             </form>
 
             <div class="modded-hr"><hr></div>
 
             <div class="customDiv">
-                <h2 class="worksans" style="font-weight: 700; font-size: 1.2rem;">Actively Banned Users</h2>
-                <p style="color: var(--text-secondary); margin-bottom: 1rem;">All <span id="Inactive">currently banned</span> users.</p>
+                <h2 class="record-list-heading worksans">Actively Banned Users</h2>
+                <p class="record-list-description">All <span id="Inactive">currently banned</span> users.</p>
                 <table class="table table-bordered text-white">
                     <thead>
                       <tr>
@@ -58,10 +60,15 @@
                                 <td id="Inactive">#<%= ban.banid %></td>
                                 <td><code><%= ban.userid %></code></td>
                                 <td><%= ban.reason %></td>
-                                <td><a href="<%= ban.proof %>" target="_blank" class="btn btn-primary btn-sm text-center">View</a></td>
+                                <td><% if (ban.proof) { %><a href="<%= ban.proof %>" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm text-center">View</a><% } %></td>
                                 <td><code><%= ban.bannedby %></code></td>
                                 <td class="text-end">
-                                    <a class="btn btn-outline-danger btn-sm" href="/backend/bans/remove/<%= ban.userid %>">Unban</a>
+                                    <form method="post" action="/backend/bans/remove/<%= ban.userid %>">
+                                        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                                        <input type="hidden" name="banid" value="<%= ban.banid %>">
+                                        <label><input type="checkbox" name="confirm" value="yes" required> Confirm</label>
+                                        <button type="submit" class="btn btn-outline-danger btn-sm">Unban</button>
+                                    </form>
                                 </td>
                             </tr>
                         <% }); %>
@@ -70,6 +77,9 @@
             </div>
         </div>
 
+        <% if (nextBefore) { %>
+            <div class="text-center mb-3"><a href="?before=<%= nextBefore %>">Older records</a></div>
+        <% } %>
         <%- include('_footer', { config: config }) %>
     </body>
 </html>
