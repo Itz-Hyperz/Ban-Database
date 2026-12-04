@@ -136,7 +136,7 @@ async function getSettingsMenu(client, con, guildid, data) {
 async function addBan(client, con, userid, reason, proof, staffid) {
     // Escape
     let user = await client.users.fetch(userid)
-    let staff = await client.users.fetch(staffid)
+    let staff = await client.users.cache.get(staffid)
     let datetime = moment().format(client.config.date_format);
     let insertId;
     userid = await userid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
@@ -267,7 +267,7 @@ async function addBan(client, con, userid, reason, proof, staffid) {
 async function removeBan(client, con, userid, staffid) {
     // Escape
     let user = await client.users.fetch(userid)
-    let staff = await client.users.fetch(staffid)
+    let staff = await client.users.cache.get(staffid)
     userid = await userid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     let refreason;
     let refbanid;
