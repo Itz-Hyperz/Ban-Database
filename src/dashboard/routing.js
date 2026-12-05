@@ -287,6 +287,12 @@ module.exports = async function(client, con, app) {
                     .setLabel(`Deny`)
                     .setStyle('DANGER')
             )
+            .addComponents(
+                new client.discord.MessageButton()
+                    .setCustomId('updateReviewing')
+                    .setLabel(`Start Reviewing`)
+                    .setStyle('SECONDARY')
+            )
     
             await backend.post(client, reportConfirmEmbed, buttons, 'report').catch(e => {});
             res.redirect('/');

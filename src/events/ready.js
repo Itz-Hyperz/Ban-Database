@@ -2,6 +2,7 @@ const { readdirSync } = require('fs');
 const { join } = require('path');
 const chalk = require('chalk');
 const ms = require('ms');
+const { MessageEmbed } = require('discord.js');
 module.exports = async(client, con, ready) => {
     // Presence Settings
     setInterval(async () => {
@@ -20,10 +21,22 @@ module.exports = async(client, con, ready) => {
             });
         } catch(e) {}
     }, 60000);
+    // await con.query(`SELECT * FROM guilds`, async (err, row) => {
+    //     if(err) throw err;
+    //     if(!row[0]) return;
+    //     const sourceChannel = await client.channels.fetch(client.config.mainFeedLogs).catch(e => {});
+    //     let count = 0;
+    //     row.forEach(async function(guild) {
+    //         count++;
+    //         if(guild.logging == 'none') return;
+    //         await sourceChannel.addFollower(guild.logging, 'Changing Logging Channel');
+    //         console.log(`Updated Logging Channel for ${guild.guildid} to ${guild.logging} (${count}/${row.length})`);
+    //     });
+    // });
     // DB Ping
-    setInterval(async () => {
-        await con?.ping();
-    }, ms('24m'));
+    // setInterval(async () => {
+    //     await con?.ping();
+    // }, ms('24m'));
     // Check DB for Guilds
     await client.guilds.cache.forEach(async function(guild) {
         await client.utils.guildAdd(client, con, guild.id);

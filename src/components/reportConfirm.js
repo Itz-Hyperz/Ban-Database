@@ -15,6 +15,12 @@ module.exports = async function(client, con, interaction, data) {
             .setLabel(`Deny`)
             .setStyle('DANGER')
     )
+    .addComponents(
+        new client.discord.MessageButton()
+            .setCustomId('updateReviewing')
+            .setLabel(`Start Reviewing`)
+            .setStyle('SECONDARY')
+    )
 
     await channel.send({ embeds: [embed], components: [buttons] }).catch(e => {});
     return interaction.update({ content: "**Report Receieved!**", embeds: [], components: [], ephemeral: true }).catch(e => {});
