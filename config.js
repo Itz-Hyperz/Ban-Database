@@ -46,6 +46,7 @@ const _config = {
   guildLogs: 'YOUR_CHANNEL_ID', // The ID of the channel to log guild creations/deletions
   reportLogs: 'YOUR_CHANNEL_ID', // The ID of the channel to log reports
   appealLogs: 'YOUR_CHANNEL_ID', // The ID of the channel to log appeals
+  mainFeedLogs: 'YOUR_CHANNEL_ID', // The ID of the channel to log main feed messages (NEEDS TO BE AN ANNOUNCEMENT CHANNEL!)
 
   // Slash Commands Settings
   commands: {
