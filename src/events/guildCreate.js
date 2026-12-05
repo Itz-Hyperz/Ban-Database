@@ -8,7 +8,7 @@ module.exports = async function(client, con, guild) {
         .setTitle('Thanks for the Invitation!')
         .setURL(client.config.website.domain)
         .setThumbnail(client.user.avatarURL({ dynamic: true }))
-        .setDescription(`Hello there, I'm **${client.user.username}**, a bot that protects you and this community from the toxicity here on Discord! We are the next generation of security on Discord. Need protection? We've got you covered!\n\nSupport Server: [Click Here](https://discord.gg/sbAst6MUPw)\nWebsite: [Click Here](${client.config.website.domain})\n\nRun \`/settings\` to setup the bot!`)
+        .setDescription(`Hello there, I'm **${client.user.username}**, a bot that protects you and this community from the toxicity here on Discord! We are the next generation of security on Discord. Need protection? We've got you covered!\n\nAre you interested in a bot like me? Are you sick and tired of leakers, raiders, and people who violate your community rules? Click [this link](https://github.com/itz-hyperz/ban-database) to get started!`)
         await randomChannel.send({ embeds: [welcomeEmbed] }).catch(e => {});
     };
 
