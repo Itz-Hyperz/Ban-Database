@@ -332,8 +332,10 @@ async function removeBan(client, con, userid, staffid) {
                 });
             });
 
-            const concurrency = 8;
+            const concurrency = 2;
             const queue = [...guilds];
+
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
 
             const workers = Array(concurrency).fill().map(async () => {
                 while (queue.length > 0) {
@@ -346,11 +348,11 @@ async function removeBan(client, con, userid, staffid) {
                         await guild.members.unban(userid);
                     } catch (e) {
                         if (client.config.debugmode && ![10026, 10007].includes(e?.code)) {
-                            // 10026 = Unknown Ban
-                            // 10007 = Unknown Member
                             console.log(`Guild ${guild.id} failed to unban ${userid}:`, e.message);
                         }
                     }
+
+                    await sleep(2500); // ← This is the important part
                 }
             });
 
