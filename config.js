@@ -24,6 +24,8 @@ const _config = {
     oauthId: 'YOUR_OAUTH_ID', // The client ID of your bot
     oauthToken: 'YOUR_OAUTH_SECRET', // The client secret of your bot
 
+    maxApiKeyUsageHourly: 60, // Max API Key usage within the hour (resets on restart)
+    
     siteName: "Ban DB",
     siteSlogan: "Ban DB | Better Security",
     siteFooter: "BanDB Project",
