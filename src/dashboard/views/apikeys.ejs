@@ -1,0 +1,46 @@
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title><%= config.website.siteName %> - Staff</title>
+        <meta property="og:title" content="<%= config.website.siteName %> - Staff" />
+        <link rel="icon" href="/assets/logo.png">
+        <meta property="og:image" content="/assets/logo.png">
+        <meta name="theme-color" content="<%= config.themeColor %>">
+        <meta name="description" content="<%= config.website.siteDescription %>" />
+        <meta property="og:type" content="website" />
+        <meta property="og:description" content="<%= config.website.siteDescription %>" />
+    </head>
+    <body>
+        <%- include('_header', { config: config }) %>
+
+        <div class="container text-white text-center bg-third container1">
+            <div class="section-label">API Panel</div>
+            <p class="section-desc">View API keys and uses here. Uses reset hourly.</p>
+
+            <div class="customDiv">
+                <h2 class="worksans" style="font-weight: 700; font-size: 1.2rem;">Current API Keys</h2>
+                <table class="table table-bordered text-white">
+                    <thead>
+                    <tr>
+                        <th scope="col">User ID</th>
+                        <th scope="col">API Key</th>
+                        <th scope="col">Recent Uses</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                        <% apikeys.forEach(function(apikey) { %>
+                            <tr>
+                                <td id="Inactive"><%= apikey.userid %></td>
+                                <td class="blurme"><code><%= apikey.apikey %></code></td>
+                                <td><%= apikey.recentuses %>/<%= config.website.maxApiKeyUsageHourly %></td>
+                            </tr>
+                        <% }); %>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <%- include('_footer', { config: config }) %>
+    </body>
+</html>

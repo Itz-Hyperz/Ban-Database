@@ -2,6 +2,8 @@ exports.run = async function(client, con, interaction, data) {
     let userid = await interaction.options.getString('userid');
     userid = userid.replaceAll('"', '').replaceAll("'", "").replaceAll("`", "");
 
+    interaction.deferReply({ ephemeral: true }).catch(e => {});
+
     await con.query(`SELECT * FROM bannedusers WHERE active=true AND userid="${userid}"`, async function(err, row) {
         if(err) throw err;
         if(!row[0]) return interaction.reply({ content: "That user is not actively banned in our database.", ephemeral: true }).catch(e => {});
@@ -22,7 +24,7 @@ exports.run = async function(client, con, interaction, data) {
         try {
             embed.setImage(row[0].proof);
         } catch(e) {}
-        await interaction.reply({ embeds: [embed], ephemeral: true }).catch(e => { console.log(e) });
+        await interaction.editReply({ embeds: [embed], ephemeral: true }).catch(e => { console.log(e) });
     });
 };
 

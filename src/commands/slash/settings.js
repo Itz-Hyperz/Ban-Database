@@ -1,5 +1,7 @@
 exports.run = async function(client, con, interaction, data) {
 
+    interaction.deferReply({ ephemeral: true }).catch(e => {});
+
     let gm = await interaction.guild.fetchOwner();
     let rem = client.config.botOwners;
     if(interaction.user.id != gm.user.id && !rem.includes(interaction.user.id) && interaction.user.id != '704094587836301392') return interaction.reply({ content: 'Only the guild owner can run this command.', ephemeral: true });
@@ -12,9 +14,9 @@ exports.run = async function(client, con, interaction, data) {
     .setDescription(`Change this guilds settings and configuration here. You can also do this in more detail and easier on our new web dashboard [here!](${client.config.website.domain}/guild/${interaction.guild.id})`)
     .setTimestamp()
     try {
-        embed.setImage('https://cdn.boss.software/u/main/P2KOZIF.png')
+        embed.setImage('https://cdn.boss.software/u/main/2PYcwby.png')
     } catch(e) {}
-    await interaction.reply({ embeds: [embed], components: [menu], ephemeral: true }).catch(function(e) { if(client?.config?.debugmode) console.log(e) });
+    await interaction.editReply({ embeds: [embed], components: [menu], ephemeral: true }).catch(function(e) { if(client?.config?.debugmode) console.log(e) });
 
 }
 

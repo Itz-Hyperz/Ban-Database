@@ -41,6 +41,12 @@ type TEXT,
 proof TEXT
 );
 
+CREATE TABLE apikeys (
+apikey TEXT,
+userid TEXT,
+recentuses INT
+);
+
 CREATE TABLE stickymsgs (
 guildid varchar(255),
 channel varchar(255),

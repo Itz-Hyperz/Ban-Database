@@ -43,6 +43,7 @@ module.exports = async function(client, con, app) {
     app.set('view engine', 'ejs');
     global.logoURL = client.user.avatarURL({ dynamic: true });
 
+
     // Main Routing
     app.get('/', async function(req, res) {
         await con.query(`SELECT * FROM bannedusers WHERE active=true`, async (err, row) => {
@@ -98,6 +99,15 @@ module.exports = async function(client, con, app) {
         });
     });
 
+    app.get('/apikeys', backend.checkAuth, async function(req, res) {
+        await con.query(`SELECT * FROM apikeys WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
+            if(err) throw err;
+            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You currently have no API keys. Please contact support to have one created." });
+            let apikeys = row || [];
+            res.render('apikeys.ejs', { config: client.config, apikeys: apikeys });
+        });
+    });
+
     app.get('/staff', backend.checkAuth, async function(req, res) {
         await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
             if(err) throw err;
@@ -105,7 +115,11 @@ module.exports = async function(client, con, app) {
             await con.query(`SELECT * FROM bannedusers WHERE active=true`, async function(err, row) {
                 if(err) throw err;
                 let bans = row || [];
-                res.render('staff.ejs', { config: client.config, bans: bans });
+                await con.query(`SELECT * FROM apikeys`, async function(err, row) {
+                    if(err) throw err;
+                    let apikeys = row || [];
+                    res.render('staff.ejs', { currentUserId: req.session.passport.user.id, config: client.config, bans: bans, apikeys: apikeys });
+                });
             });
         });
     });
@@ -250,6 +264,33 @@ module.exports = async function(client, con, app) {
         });
     });
 
+    app.get('/backend/apikeys/remove/:apikey', backend.checkAuth, async function(req, res) {
+        if(!req.params.apikey) return res.redirect('/staff');
+        req.params.apikey = await client.utils.sanitize(req.params.apikey);
+        await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
+            if(err) throw err;
+            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You are not a member of the staff team in this database." });
+            await con.query(`DELETE FROM apikeys WHERE apikey="${req.params.apikey}"`, function(err, row) {
+                if(err) throw err;
+            });
+            res.redirect('/staff');
+        });
+    });
+
+    app.post('/backend/create/apikey', backend.checkAuth, async function(req, res) {
+        if(!req.body.userid) return res.redirect('/staff')
+        req.body.userid = await client.utils.sanitize(req.body.userid);
+        await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
+            if(err) throw err;
+            if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You are not a member of the staff team in this database." });
+            let newApiKey = await client.utils.random(36)
+            await con.query(`INSERT INTO apikeys (apikey, userid, recentuses) VALUES ('${newApiKey}', '${req.body.userid}', 0)`, function(err, row) {
+                if(err) throw err;
+            });
+            res.redirect('/staff')
+        });
+    });
+
     app.post('/backend/create/report', backend.checkAuth, async function(req, res) {
         let userid = req.body.userid;
         let reason = req.body.reason;
@@ -342,21 +383,26 @@ module.exports = async function(client, con, app) {
     });
 
     app.get('/api/fetchallbans', async function(req, res) {
+        let continueAPI = await checkApiKey(req);
+        if(continueAPI.denied) return res.type('json').send(JSON.stringify(continueAPI, null, 4) + '\n');
         await con.query(`SELECT * FROM bannedusers`, async (err, row) => {
             if(err) throw err;
+            let json_ = { 'denied': false };
             if(!row[0]) {
                 // If the user is not banned
-                let json_ = [];
+                json_.allBans = [];
                 return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
             } else {
                 // If the user is banned
-                let json_ = row;
+                json_.allBans = row;
                 return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
             };
         });
     });
 
     app.get('/api/checkuser/:userid', async function(req, res) {
+        let continueAPI = await checkApiKey(req);
+        if(continueAPI.denied) return res.type('json').send(JSON.stringify(continueAPI, null, 4) + '\n');
         if(!req?.params?.userid) return res.redirect('/');
         req.params.userid = await req.params.userid.replaceAll('`', '').replaceAll('"', '').replaceAll("'", "");
         await con.query(`SELECT * FROM bannedusers WHERE userid="${req?.params?.userid}" AND active=true`, async (err, row) => {
@@ -370,6 +416,7 @@ module.exports = async function(client, con, app) {
             } else {
                 // If the user is banned
                 let json_ = {
+                    "denied": false,
                     "active": true,
                     "userid": row[0].userid,
                     "reason": row[0].reason,
@@ -383,17 +430,20 @@ module.exports = async function(client, con, app) {
     });
 
     app.get('/api/banhistory/:userid', async function(req, res) {
+        let continueAPI = await checkApiKey(req);
+        if(continueAPI.denied) return res.type('json').send(JSON.stringify(continueAPI, null, 4) + '\n');
         if(!req?.params?.userid) return res.redirect('/');
         req.params.userid = await req.params.userid.replaceAll('`', '').replaceAll('"', '').replaceAll("'", "");
         await con.query(`SELECT * FROM bannedusers WHERE userid="${req?.params?.userid}"`, async (err, row) => {
             if(err) throw err;
+            let json_ = { 'denied': false };
             if(!row[0]) {
                 // If the user is not banned
-                let json_ = [];
+                json_.banHistory = [];
                 return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
             } else {
                 // If the user is banned
-                let json_ = row;
+                json_.banHistory = row;
                 return res.type('json').send(JSON.stringify(json_, null, 4) + '\n');
             };
         });
@@ -443,5 +493,34 @@ module.exports = async function(client, con, app) {
     app.get('*', function(req, res){
         res.render('404.ejs');
     });
+
+    async function checkApiKey(req) {
+        if (!req.headers.authorization) return { denied: true, reason: 'no authorization header supplied in request.' };
+        req.headers.authorization = await client.utils.sanitize(req.headers.authorization);
+        return new Promise((resolve, reject) => {
+            con.query(`SELECT * FROM apikeys WHERE apikey = ?`, [req.headers.authorization], (err, row) => {
+                if (err) return reject(err);
+                if (!row[0]) {
+                    return resolve({
+                        denied: true,
+                        reason: 'authorization header found but key supplied is invalid.'
+                    });
+                }
+                if (row[0].recentuses >= client.config.website.maxApiKeyUsageHourly) {
+                    return resolve({
+                        denied: true,
+                        reason: 'supplied api key has reached its hourly limit.'
+                    });
+                }
+                con.query(`UPDATE apikeys SET recentuses = recentuses + 1 WHERE apikey = ?`,[req.headers.authorization],(err) => {
+                    if (err) return reject(err);
+                    resolve({
+                        denied: false,
+                        reason: 'valid & usage updated.'
+                    });
+                });
+            });
+        });
+    }
 
 };

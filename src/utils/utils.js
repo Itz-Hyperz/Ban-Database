@@ -1,5 +1,6 @@
 const chalk = require('chalk');
 const moment = require('moment');
+const fs = require('node:fs');
 
 async function colorize(color, content) {
     switch (color, content) {
@@ -20,6 +21,16 @@ async function colorize(color, content) {
         default:
             return chalk.white(content);
     };
+};
+
+async function sanitize(value, bypassScripting) {
+    if(!bypassScripting || typeof bypassScripting == 'undefined') {
+        if(value.toLowerCase().includes('</')) {
+            value = await value.replaceAll('<', 'NULLED:lessThan').replaceAll('>', 'NULLED:greaterThan');
+        };
+    };
+    value = await value.replaceAll('"', '\'').replaceAll('`', '\`').replaceAll("'", "\'").replaceAll("%", "");
+    return value;
 };
 
 async function guildAdd(client, con, id) {
@@ -188,11 +199,15 @@ async function addBan(client, con, userid, reason, proof, staffid) {
                 } catch(e) {}
                 let channel = await client.channels.cache.get(client.config.mainFeedLogs)
                 if(channel != undefined) {
-                    await channel.send({ embeds: [embed] }).then(msg => {
-                        msg.crosspost()
-                    }).catch(e => {
+                    try {
+                        await channel.send({ embeds: [embed] })
+                        .then(msg => {
+                            msg.crosspost()
+                        });
+                    } catch(e) {
                         console.log(e)
-                    });
+                        fs.writeFileSync(`./logs/error-logSend.txt`, e.stack);
+                    }
                 };
 
 
@@ -318,10 +333,12 @@ async function removeBan(client, con, userid, staffid) {
             .setFooter({ text: `Ban ID: ${refbanid}`, iconURL: client.user.avatarURL({ dynamic: true }) });
             let channel = await client.channels.cache.get(client.config.mainFeedLogs)
             if(channel != undefined) {
-                await channel.send({ embeds: [embed] }).then(msg => {
+                await channel.send({ embeds: [embed] })
+                .then(msg => {
                     msg.crosspost()
                 }).catch(e => {
                     console.log(e)
+
                 });
             };
 
@@ -415,3 +432,4 @@ exports.getSettingsMenu = getSettingsMenu;
 exports.addBan = addBan;
 exports.removeBan = removeBan;
 exports.getBanId = getBanId;
+exports.sanitize = sanitize;

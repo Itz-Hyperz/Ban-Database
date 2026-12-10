@@ -19,6 +19,13 @@
         color: white !important;
         transition: color .3s ease-in-out !important;
     }
+    .blurme {
+        filter: blur(4px);
+    }
+
+    .blurme:hover, .blurme:focus {
+        filter: blur(0px);
+    }
     .hoverA:hover {
         color: <%= config.themeColor %> !important;
     }

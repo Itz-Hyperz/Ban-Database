@@ -2,6 +2,8 @@ module.exports = async function(client, con, interaction, data) {
     let appealer = interaction.user;
     let reason = await interaction.fields.getTextInputValue('reason');
 
+    interaction.deferReply({ ephemeral: true }).catch(e => {});
+
     reason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
 
     await con.query(`INSERT INTO appeals (status, userid, reason) VALUES (0, "${appealer.id}", "${reason}")`, async (err, row) => {
@@ -30,7 +32,7 @@ module.exports = async function(client, con, interaction, data) {
                 .setStyle('DANGER')
         )
 
-        await interaction.reply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons], ephemeral: true }).catch(e => {});
+        await interaction.editReply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons], ephemeral: true }).catch(e => {});
     });
     
 };

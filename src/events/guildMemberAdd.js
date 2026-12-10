@@ -23,9 +23,9 @@ module.exports = async(client, con, guildMember) => {
                 )
                 .setFooter({ text: `Ban ID: ${row[0].banid} | ${guildMember.guild.name}`, iconURL: client.user.avatarURL({ dynamic: true }) });
                 await user?.send({ embeds: [embed] }).then(async () => {
-                    await enforce(client, guild, { userid: user.id, reason: row[0].reason, proof: row[0].proof });
+                    await enforce(client, guildMember.guild, { userid: user.id, reason: row[0].reason, proof: row[0].proof });
                 }).catch(async e => {
-                    await enforce(client, guild, { userid: user.id, reason: row[0].reason, proof: row[0].proof });
+                    await enforce(client, guildMember.guild, { userid: user.id, reason: row[0].reason, proof: row[0].proof });
                 });
             } else {
                 title = "Banned User Joined!";

@@ -15,7 +15,7 @@ exports.run = async function(client, con, interaction, data) {
         const one = new client.discord.MessageActionRow().addComponents(reason);
 
         await modal.addComponents(one);
-        await interaction.showModal(modal);
+        interaction.showModal(modal);
     });
 
 };

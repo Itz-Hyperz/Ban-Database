@@ -21,6 +21,10 @@ module.exports = async(client, con, ready) => {
             });
         } catch(e) {}
     }, 60000);
+    resetAPIKeys()
+    setInterval(function() {
+        resetAPIKeys()
+    }, 3600000) // hourly reset
     // await con.query(`SELECT * FROM guilds`, async (err, row) => {
     //     if(err) throw err;
     //     if(!row[0]) return;
@@ -38,9 +42,9 @@ module.exports = async(client, con, ready) => {
     //     await con?.ping();
     // }, ms('24m'));
     // Check DB for Guilds
-    await client.guilds.cache.forEach(async function(guild) {
-        await client.utils.guildAdd(client, con, guild.id);
-    });
+    await Promise.all(
+        client.guilds.cache.map(guild => client.utils.guildAdd(client, con, guild.id))
+    );
     // Load Slash Commands
     const commands = readdirSync(join(__dirname, `../`, `commands/slash`));
     for (let command of commands) {
@@ -54,4 +58,14 @@ module.exports = async(client, con, ready) => {
         }
     };
     console.log(`${chalk.green('[Invite Link]')} ${chalk.white(`https://discord.com/api/oauth2/authorize?client_id=${client.user.id}&permissions=8&scope=bot%20applications.commands`)}`)
+
+    function resetAPIKeys() {
+        con.query(`UPDATE apikeys SET recentuses = 0`, function(err, row) { // Reset API keys on restart
+            if(err) {
+                console.log('API KEY RESET ERROR')
+                console.log(err);
+            }
+        });
+    };
+
 };

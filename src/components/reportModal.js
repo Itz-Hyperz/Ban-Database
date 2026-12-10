@@ -4,12 +4,14 @@ module.exports = async function(client, con, interaction, data) {
     let reason = await interaction.fields.getTextInputValue('reason');
     let proof = await interaction.fields.getTextInputValue('proof');
 
+    interaction.deferReply({ ephemeral: true }).catch(e => {});
+
     userid = userid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     reason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     proof = proof.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     
     let user = await client.users.fetch(userid);
-    if(!user) return interaction.reply({content: 'The user you\'ve reported could not be found!', ephemeral: true}).catch(e => {});
+    if(!user) return interaction.editReply({content: 'The user you\'ve reported could not be found!', ephemeral: true}).catch(e => {});
 
     await con.query(`INSERT INTO reports (status, userid, reason, proof, reportedby) VALUES (0, "${userid}", "${reason}", "${proof}", "${interaction.user.id}")`, async (err, row) => {
         if(err) throw err;
@@ -39,7 +41,7 @@ module.exports = async function(client, con, interaction, data) {
                 .setStyle('DANGER')
         )
 
-        await interaction.reply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons], ephemeral: true }).catch(e => {});
+        await interaction.editReply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons], ephemeral: true }).catch(e => {});
     });
     
 };
