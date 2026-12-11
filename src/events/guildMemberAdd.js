@@ -30,6 +30,7 @@ module.exports = async(client, con, guildMember) => {
             } else {
                 title = "Banned User Joined!";
             };
+            if(data.logging == 'none') return;
             let log = await client.channels.fetch(data.logging);
             if(!log) return;
             let logEmbed = new client.discord.MessageEmbed()
