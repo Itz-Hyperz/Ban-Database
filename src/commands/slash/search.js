@@ -2,7 +2,7 @@ exports.run = async function(client, con, interaction, data) {
     let userid = await interaction.options.getString('userid');
     userid = userid.replaceAll('"', '').replaceAll("'", "").replaceAll("`", "");
 
-    interaction.deferReply({ ephemeral: true }).catch(e => {});
+    await interaction.deferReply({ ephemeral: true }).catch(e => {});
 
     await con.query(`SELECT * FROM bannedusers WHERE active=true AND userid="${userid}"`, async function(err, row) {
         if(err) throw err;

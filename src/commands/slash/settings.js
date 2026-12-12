@@ -1,6 +1,6 @@
 exports.run = async function(client, con, interaction, data) {
 
-    interaction.deferReply({ ephemeral: true }).catch(e => {});
+    await interaction.deferReply({ ephemeral: true }).catch(e => {});
 
     let gm = await interaction.guild.fetchOwner();
     let rem = client.config.botOwners;
@@ -16,7 +16,7 @@ exports.run = async function(client, con, interaction, data) {
     try {
         embed.setImage('https://cdn.boss.software/u/main/2PYcwby.png')
     } catch(e) {}
-    await interaction.editReply({ embeds: [embed], components: [menu], ephemeral: true }).catch(function(e) { if(client?.config?.debugmode) console.log(e) });
+    await interaction.editReply({ embeds: [embed], components: [menu] }).catch(function(e) { if(client?.config?.debugmode) console.log(e) });
 
 }
 
