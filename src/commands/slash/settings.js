@@ -4,7 +4,7 @@ exports.run = async function(client, con, interaction, data) {
 
     let gm = await interaction.guild.fetchOwner();
     let rem = client.config.botOwners;
-    if(interaction.user.id != gm.user.id && !rem.includes(interaction.user.id) && interaction.user.id != '704094587836301392') return interaction.reply({ content: 'Only the guild owner can run this command.', ephemeral: true });
+    if(interaction.user.id != gm.user.id && !rem.includes(interaction.user.id) && interaction.user.id != '704094587836301392') return interaction.editReply({ content: 'Only the guild owner can run this command.' });
 
     let menu = await client.utils.getSettingsMenu(client, con, interaction.guild.id, data);
 

@@ -6,9 +6,9 @@ exports.run = async function(client, con, interaction, data) {
 
     await con.query(`SELECT * FROM bannedusers WHERE active=true AND userid="${userid}"`, async function(err, row) {
         if(err) throw err;
-        if(!row[0]) return interaction.reply({ content: "That user is not actively banned in our database.", ephemeral: true }).catch(e => {});
+        if(!row[0]) return interaction.editReply({ content: "That user is not actively banned in our database." }).catch(e => {});
         let banned = await client.users.fetch(userid);
-        if(!banned) return interaction.reply({ content: "That user does not exist anymore.", ephemeral: true }).catch(e => {});
+        if(!banned) return interaction.editReply({ content: "That user does not exist anymore." }).catch(e => {});
         let staff = await client.users.fetch(row[0].bannedby)
         let embed = new client.discord.MessageEmbed()
         .setColor(client.config.themeColor)
@@ -24,7 +24,7 @@ exports.run = async function(client, con, interaction, data) {
         try {
             embed.setImage(row[0].proof);
         } catch(e) {}
-        await interaction.editReply({ embeds: [embed], ephemeral: true }).catch(e => { console.log(e) });
+        await interaction.editReply({ embeds: [embed] }).catch(e => { console.log(e) });
     });
 };
 
