@@ -2,7 +2,7 @@ module.exports = async function(client, con, interaction, data) {
     let appealer = interaction.user;
     let reason = await interaction.fields.getTextInputValue('reason');
 
-    interaction.deferReply({ ephemeral: true }).catch(e => {});
+    await interaction.deferReply({ ephemeral: true }).catch(e => {});
 
     reason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
 
@@ -32,7 +32,7 @@ module.exports = async function(client, con, interaction, data) {
                 .setStyle('DANGER')
         )
 
-        await interaction.editReply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons], ephemeral: true }).catch(e => {});
+        await interaction.editReply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons] }).catch(e => {});
     });
     
 };

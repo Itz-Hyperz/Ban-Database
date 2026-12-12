@@ -4,7 +4,7 @@ module.exports = async function(client, con, interaction, data) {
     let reason = await interaction.fields.getTextInputValue('reason');
     let proof = await interaction.fields.getTextInputValue('proof');
 
-    interaction.deferReply({ ephemeral: true }).catch(e => {});
+    await interaction.deferReply({ ephemeral: true }).catch(e => {});
 
     userid = userid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     reason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
@@ -41,7 +41,7 @@ module.exports = async function(client, con, interaction, data) {
                 .setStyle('DANGER')
         )
 
-        await interaction.editReply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons], ephemeral: true }).catch(e => {});
+        await interaction.editReply({ content: "Does this all look right?", embeds: [reportConfirmEmbed], components: [buttons] }).catch(e => {});
     });
     
 };

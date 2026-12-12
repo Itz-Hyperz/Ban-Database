@@ -2,7 +2,7 @@ module.exports = async function(client, con, interaction, data) {
     let logging = await interaction.fields.getTextInputValue('logging');
     logging = logging.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
 
-    interaction.deferReply({ ephemeral: true }).catch(e => {});
+    await interaction.deferReply({ ephemeral: true }).catch(e => {});
 
     await con.query(`SELECT * FROM guilds WHERE guildid="${interaction.guild.id}"`, async (err, row) => {
         if(err) throw err;
@@ -32,7 +32,7 @@ module.exports = async function(client, con, interaction, data) {
             await sourceChannel.addFollower(targetChannelId, 'Changing Logging Channel');
         };
 
-        await interaction.updateReply({ content: `Logging Channel Updated: <#${logging}>`, ephemeral: true }).catch(e => {});
+        await interaction.updateReply({ content: `Logging Channel Updated: <#${logging}>` }).catch(e => {});
     });
     
 };
