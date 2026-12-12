@@ -11,7 +11,7 @@ module.exports = async function(client, con, interaction, data) {
     proof = proof.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     
     let user = await client.users.fetch(userid);
-    if(!user) return interaction.editReply({content: 'The user you\'ve reported could not be found!', ephemeral: true}).catch(e => {});
+    if(!user) return interaction.editReply({content: 'The user you\'ve reported could not be found!'}).catch(e => {});
 
     await con.query(`INSERT INTO reports (status, userid, reason, proof, reportedby) VALUES (0, "${userid}", "${reason}", "${proof}", "${interaction.user.id}")`, async (err, row) => {
         if(err) throw err;
