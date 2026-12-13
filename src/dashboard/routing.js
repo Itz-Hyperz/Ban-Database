@@ -227,10 +227,36 @@ module.exports = async function(client, con, app) {
         req.body.autounbans = Number(await req.body.autounbans.replaceAll("'", "").replaceAll('"', '').replaceAll("`", ""));
         req.body.logging = await req.body.logging.replaceAll("'", "").replaceAll('"', '').replaceAll("`", "");
         if(isNaN(req.body.autobans) || isNaN(req.body.autounbans)) return res.redirect('/account');
-        await con.query(`UPDATE guilds SET autobans=${req.body.autobans}, autounbans=${req.body.autounbans}, logging="${req.body.logging}" WHERE guildid="${req.params.guildid}"`, async (err, row) => {
+
+        await con.query(`SELECT * FROM guilds WHERE guildid="${req.params.guildid}"`, async (err, row) => {
             if(err) throw err;
+            if(!row[0]) return;
+            let targetChannel = await client.channels.fetch(row[0].logging).catch(e => {});
+            if (targetChannel) {
+                const webhooks = await targetChannel.fetchWebhooks();
+
+                // Find the follower webhook linked to the specific source announcement channel
+                const followerWebhook = await webhooks.find(
+                    (wh) => wh.type === 'Channel Follower' && wh.sourceChannel?.id === client.config.mainFeedLogs // sourceChannelId
+                );
+
+                if (followerWebhook) {
+                    await followerWebhook.delete('Changing Logging Channel');
+                }
+            }
         });
-        await res.redirect('/account');
+        await con.query(`UPDATE guilds SET logging="${req.body.logging}", autobans=${req.body.autobans}, autounbans=${req.body.autounbans} WHERE guildid="${req.params.guildid}"`, async (err, row) => {
+            if(err) throw err;
+
+            const sourceChannel = await client.channels.fetch(client.config.mainFeedLogs).catch(e => {});
+            const targetChannelId = req.body.logging;
+
+            if (sourceChannel && sourceChannel.type === 'GUILD_NEWS') {
+                await sourceChannel.addFollower(targetChannelId, 'Changing Logging Channel');
+            };
+
+            await res.redirect('/account');
+        });
     });
 
     app.post('/backend/search', async function(req, res) {
