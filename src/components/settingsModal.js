@@ -32,7 +32,7 @@ module.exports = async function(client, con, interaction, data) {
             await sourceChannel.addFollower(targetChannelId, 'Changing Logging Channel');
         };
 
-        await interaction.updateReply({ content: `Logging Channel Updated: <#${logging}>` }).catch(e => {});
+        await interaction.editReply({ content: `Logging Channel Updated: <#${logging}>` }).catch(e => {});
     });
     
 };
