@@ -197,10 +197,10 @@ async function addBan(client, con, userid, reason, proof, staffid) {
                 try {
                     await user.send({ embeds: [alertEmbed] }).catch(e => {});
                 } catch(e) {}
-                let channel = await client.channels.cache.get(client.config.mainFeedLogs)
-                if(channel != undefined) {
+                let channelSend = await client.channels.cache.get(client.config.mainFeedLogs)
+                if(channelSend != undefined) {
                     try {
-                        await channel.send({ embeds: [embed] })
+                        await channelSend.send({ embeds: [embed] })
                         .then(msg => {
                             msg.crosspost()
                         });
