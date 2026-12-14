@@ -159,8 +159,8 @@ async function addBan(client, con, userid, reason, proof, staffid) {
         if(err) throw err;
         let isCurrentlyBanned = false;
         if(row.some(o => o.active == true)) isCurrentlyBanned = true;
-        const activeCount = await row.filter(item => item.active).length;
-        const totalBanCount = row.length;
+        const activeCount = await row.filter(item => item.active).length + 1;
+        const totalBanCount = row.length + 1;
         await con.query(`INSERT INTO bannedusers (active, userid, reason, proof, bannedby, bannedat) VALUES (true, "${userid}", "${reason}", "${proof}", "${staffid}", "${datetime}")`, async (err, newRow) => {
             if(err) throw err;
             insertId = newRow.insertId;
