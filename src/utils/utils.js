@@ -177,12 +177,14 @@ async function addBan(client, con, userid, reason, proof, staffid) {
             .setColor(client.config.themeColor)
             .setTitle("New Ban Alert")
             .setURL(proof)
+            .setAuthor({ 
+                name: `Active: ${activeCount.toLocaleString()} | Total: ${totalBanCount.toLocaleString()}`, 
+                iconURL: client.user.avatarURL({ dynamic: true }) 
+            })
             .setThumbnail(client.user.avatarURL({ dynamic: true }))
             .addFields(
                 { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
                 { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
-                { name: "Active Ban Count:", value: `${activeCount.toLocaleString()}`, inline: false },
-                { name: "Total Ban Count:", value: `${totalBanCount.toLocaleString()}`, inline: true },
                 { name: "Reason", value: `${reason}`, inline: false },
             )
             .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
@@ -191,12 +193,14 @@ async function addBan(client, con, userid, reason, proof, staffid) {
             .setColor(client.config.themeColor)
             .setTitle("You were banned!")
             .setURL(proof)
+            .setAuthor({ 
+                name: `Active: ${activeCount.toLocaleString()} | Total: ${totalBanCount.toLocaleString()}`, 
+                iconURL: client.user.avatarURL({ dynamic: true }) 
+            })
             .setThumbnail(client.user.avatarURL({ dynamic: true }))
             .addFields(
                 { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
                 { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
-                { name: "Active Ban Count:", value: `${activeCount.toLocaleString()}`, inline: false },
-                { name: "Total Ban Count:", value: `${totalBanCount.toLocaleString()}`, inline: true },
                 { name: `Reason`, value: `${reason}`, inline: false },
             )
             .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
