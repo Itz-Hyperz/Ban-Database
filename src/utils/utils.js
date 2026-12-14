@@ -155,7 +155,7 @@ async function addBan(client, con, userid, reason, proof, staffid) {
     proof = await proof.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     staffid = await staffid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     // Insert
-    await con.query(`SELECT * FROM bannedusers WHERE AND userid="${userid}"`, async (err, row) => {
+    await con.query(`SELECT * FROM bannedusers WHERE userid="${userid}"`, async (err, row) => {
         if(err) throw err;
         let isCurrentlyBanned = false;
         if(row.some(o => o.active == true)) isCurrentlyBanned = true;
