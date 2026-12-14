@@ -1,11 +1,7 @@
 <%
     function convert(boolean) {
-        if(boolean) {
-            return "Active";
-        } else {
-            return "Inactive";
-        };
-    };
+        return boolean ? "Active" : "Inactive";
+    }
 %>
 
 <html lang="en">
@@ -27,51 +23,94 @@
         <div class="container text-white text-center container1">
             <div class="section-label">Lookup</div>
             <h1 class="worksans section-title" style="font-size: 1.75rem;">Search A User</h1>
-            <p class="section-desc">Use the input below to search a user ID in our database.</p>
+            <p class="section-desc">Enter a Discord User ID to view their full ban history.</p>
 
             <form method="post" action="/backend/search" class="form-centered">
                 <div class="mb-3">
-                    <input type="text" class="form-control text-white text-center" name="userid" id="userid" placeholder="Discord User ID..." required>
+                    <input type="text" class="form-control text-white text-center" name="userid" id="userid"
+                           placeholder="Discord User ID..." value="<%= searchedId || '' %>" required>
                 </div>
                 <button type="submit" class="btn btn-primary">Search</button>
             </form>
 
-            <% if(response && bans.length > 0) { %>
+            <% if (response) { %>
                 <div class="modded-hr"><hr></div>
-                <div class="text-white text-center">
-                    <% bans.forEach(function(ban) { %>
-                        <div class="banlistitem mb-3">
-                            <h2 class="worksans" style="font-size: 1.2rem; margin-bottom: 0.75rem;">
-                                Ban Id: <code><%= ban.banid %></code>
-                                (<span id="<%= convert(ban.active) %>"><%= convert(ban.active) %></span>)
-                            </h2>
-                            <p style="color: var(--text-secondary); margin-bottom: 1rem;">Ban details</p>
-                            <div class="row justify-content-center g-3">
-                                <div class="col-lg-6">
-                                    <div class="worksans mb-3">
-                                        <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em;">Reason</p>
-                                        <code><%= ban.reason %></code>
+
+                <% if (bans.length === 0) { %>
+                    <div class="banlistitem mb-3" style="max-width: 500px; margin: 0 auto;">
+                        <h2 class="worksans" style="font-size: 1.15rem; margin-bottom: 0.5rem;">No bans found</h2>
+                        <p style="color: var(--text-secondary); margin: 0;">
+                            User ID <code><%= searchedId %></code> has no records in the database.
+                        </p>
+                    </div>
+                <% } else { %>
+                    <div class="mb-4">
+                        <p style="color: var(--text-secondary); margin-bottom: 0.25rem;">
+                            Showing <strong style="color: var(--text-primary);"><%= bans.length %></strong>
+                            ban<%= bans.length === 1 ? '' : 's' %> for
+                            <code><%= searchedId %></code>
+                        </p>
+                        <p style="color: var(--text-muted); font-size: 0.85rem; margin: 0;">
+                            Active bans are listed first
+                        </p>
+                    </div>
+
+                    <div class="text-white text-center">
+                        <% bans.forEach(function(ban, index) { %>
+                            <div class="banlistitem mb-3" style="<%= ban.active ? 'border-color: var(--success) !important;' : '' %>">
+                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                                    <h2 class="worksans" style="font-size: 1.15rem; margin: 0;">
+                                        Ban #<%= ban.banid %>
+                                        <span id="<%= convert(ban.active) %>" style="margin-left: 0.4rem;">
+                                            <%= convert(ban.active) %>
+                                        </span>
+                                    </h2>
+                                    <span style="color: var(--text-muted); font-size: 0.8rem;">
+                                        <%= index + 1 %> of <%= bans.length %>
+                                    </span>
+                                </div>
+
+                                <div class="row justify-content-center g-3 text-start">
+                                    <div class="col-lg-6">
+                                        <div class="worksans mb-3">
+                                            <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em;">Reason</p>
+                                            <code style="display: block; white-space: pre-wrap; word-break: break-word;"><%= ban.reason %></code>
+                                        </div>
+                                        <div class="worksans mb-3">
+                                            <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em;">Proof</p>
+                                            <% if (ban.proof) { %>
+                                                <a href="<%= ban.proof %>" target="_blank" rel="noopener">
+                                                    <code>View Evidence</code>
+                                                </a>
+                                            <% } else { %>
+                                                <code style="opacity: 0.6;">None provided</code>
+                                            <% } %>
+                                        </div>
                                     </div>
-                                    <div class="worksans mb-3">
-                                        <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em;">Proof</p>
-                                        <a href="<%= ban.proof %>" target="_blank"><code>View</code></a>
+                                    <div class="col-lg-6">
+                                        <div class="worksans mb-3">
+                                            <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em;">Staff Member</p>
+                                            <code><%= ban.bannedby %></code>
+                                        </div>
+                                        <div class="worksans mb-3">
+                                            <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em;">Date & Time</p>
+                                            <code><%= ban.bannedat || 'Unknown' %></code>
+                                        </div>
                                     </div>
                                 </div>
-                                <div class="col-lg-6">
-                                    <div class="worksans mb-3">
-                                        <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em;">Staff Member</p>
-                                        <code><%= ban.bannedby %></code>
+
+                                <% if (ban.proof && (ban.proof.includes('.png') || ban.proof.includes('.jpg') || ban.proof.includes('.jpeg') || ban.proof.includes('.gif') || ban.proof.includes('.webp'))) { %>
+                                    <div class="mt-3">
+                                        <a href="<%= ban.proof %>" target="_blank" rel="noopener">
+                                            <img src="<%= ban.proof %>" alt="Proof" style="max-width: 100%; max-height: 280px; border-radius: var(--radius); border: 1px solid var(--border);">
+                                        </a>
                                     </div>
-                                    <div class="worksans mb-3">
-                                        <p style="font-weight: 700; margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em;">Date & Time</p>
-                                        <code><%= ban.bannedat %></code>
-                                    </div>
-                                </div>
+                                <% } %>
                             </div>
-                        </div>
-                    <% }); %>
-                </div>
-            <% }; %>
+                        <% }); %>
+                    </div>
+                <% } %>
+            <% } %>
         </div>
 
         <%- include('_footer', { config: config }) %>
