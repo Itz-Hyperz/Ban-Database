@@ -157,145 +157,145 @@ async function addBan(client, con, userid, reason, proof, staffid) {
     // Insert
     await con.query(`SELECT * FROM bannedusers WHERE active=true AND userid="${userid}"`, async (err, row) => {
         if(err) throw err;
-        if(!row[0]) {
-            await con.query(`INSERT INTO bannedusers (active, userid, reason, proof, bannedby, bannedat) VALUES (true, "${userid}", "${reason}", "${proof}", "${staffid}", "${datetime}")`, async (err, row) => {
-                if(err) throw err;
-                insertId = row.insertId;
-                // Push
-                let useProof = false;
-                if(proof.includes('http')) {
-                    if(proof.includes('jpg') || proof.includes('png') || proof.includes('jpeg') || proof.includes('gif') || proof.includes('webp')) {
-                        useProof = true;
-                    };
-                } else {
-                    proof = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'; // Rick Roll
+        await con.query(`INSERT INTO bannedusers (active, userid, reason, proof, bannedby, bannedat) VALUES (true, "${userid}", "${reason}", "${proof}", "${staffid}", "${datetime}")`, async (err, row) => {
+            if(err) throw err;
+            insertId = row.insertId;
+            // Push
+            let useProof = false;
+            if(proof.includes('http')) {
+                if(proof.includes('jpg') || proof.includes('png') || proof.includes('jpeg') || proof.includes('gif') || proof.includes('webp')) {
+                    useProof = true;
                 };
-                let embed = new client.discord.MessageEmbed()
-                .setColor(client.config.themeColor)
-                .setTitle("New Ban Alert")
-                .setURL(proof)
-                .setThumbnail(client.user.avatarURL({ dynamic: true }))
-                .addFields(
-                    { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
-                    { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
-                    { name: "Reason", value: `${reason}`, inline: false },
-                )
-                .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
-                if(useProof) embed.setImage(proof);
-                let alertEmbed = new client.discord.MessageEmbed()
-                .setColor(client.config.themeColor)
-                .setTitle("You were banned!")
-                .setURL(proof)
-                .setThumbnail(client.user.avatarURL({ dynamic: true }))
-                .addFields(
-                    { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
-                    { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
-                    { name: "Reason", value: `${reason}`, inline: false },
-                )
-                .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
-                if(useProof) alertEmbed.setImage(proof);
+            } else {
+                proof = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'; // Rick Roll
+            };
+            let embed = new client.discord.MessageEmbed()
+            .setColor(client.config.themeColor)
+            .setTitle("New Ban Alert")
+            .setURL(proof)
+            .setThumbnail(client.user.avatarURL({ dynamic: true }))
+            .addFields(
+                { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
+                { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
+                { name: "Reason", value: `${reason}`, inline: false },
+            )
+            .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
+            if(useProof) embed.setImage(proof);
+            let alertEmbed = new client.discord.MessageEmbed()
+            .setColor(client.config.themeColor)
+            .setTitle("You were banned!")
+            .setURL(proof)
+            .setThumbnail(client.user.avatarURL({ dynamic: true }))
+            .addFields(
+                { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
+                { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
+                { name: "Reason", value: `${reason}`, inline: false },
+            )
+            .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
+            if(useProof) alertEmbed.setImage(proof);
+            try {
+                await user.send({ embeds: [alertEmbed] }).catch(e => {});
+            } catch(e) {}
+            let channelSend = await client.channels.cache.get(client.config.mainFeedLogs)
+            if(channelSend != undefined) {
                 try {
-                    await user.send({ embeds: [alertEmbed] }).catch(e => {});
-                } catch(e) {}
-                let channelSend = await client.channels.cache.get(client.config.mainFeedLogs)
-                if(channelSend != undefined) {
-                    try {
-                        await channelSend.send({ embeds: [embed] })
-                        .then(msg => {
-                            msg.crosspost()
-                        });
-                    } catch(e) {
-                        console.log(e)
-                        fs.writeFileSync(`./logs/error-logSend.txt`, e.stack);
-                    }
-                };
-
-
-                const guilds = await new Promise((resolve, reject) => {
-                    con.query('SELECT * FROM guilds WHERE autobans=true', (err, rows) => {
-                        if (err) reject(err);
-                        else resolve(rows);
+                    await channelSend.send({ embeds: [embed] })
+                    .then(msg => {
+                        msg.crosspost()
                     });
+                } catch(e) {
+                    console.log(e)
+                    fs.writeFileSync(`./logs/error-logSend.txt`, e.stack);
+                }
+            } else {
+                console.log('Channel Send is UNDEFINED!')
+            };
+
+
+            const guilds = await new Promise((resolve, reject) => {
+                con.query('SELECT * FROM guilds WHERE autobans=true', (err, rows) => {
+                    if (err) reject(err);
+                    else resolve(rows);
                 });
+            });
 
-                const concurrency = 8; // start with 5–10, increase carefully
-                const queue = [...guilds]; // shallow copy of the guilds array
+            const concurrency = 8; // start with 5–10, increase carefully
+            const queue = [...guilds]; // shallow copy of the guilds array
 
-                const workers = Array(concurrency).fill().map(async () => {
-                    while (queue.length > 0) {
-                        const data = queue.shift();
-                        const guild = client.guilds.cache.get(data.guildid);
+            const workers = Array(concurrency).fill().map(async () => {
+                while (queue.length > 0) {
+                    const data = queue.shift();
+                    const guild = client.guilds.cache.get(data.guildid);
 
-                        if (!guild) continue;
+                    if (!guild) continue;
 
-                        try {
-                            await guild.members.ban(userid, {
-                                reason: `${reason} | ${proof} | ${client.user.tag}`,
-                                deleteMessageSeconds: 0
-                            });
-                        } catch (e) {
-                            // Common expected errors (ignore them):
-                            // 10007 = Unknown Member
-                            // 50013 = Missing Permissions
-                            // 50035 = Invalid Form Body (rare)
-                            if (client.config.debugmode && ![10007, 50013].includes(e.code)) {
-                                console.log(`Guild ${guild.id} failed to ban ${userid}:`, e.message);
-                            }
+                    try {
+                        await guild.members.ban(userid, {
+                            reason: `${reason} | ${proof} | ${client.user.tag}`,
+                            deleteMessageSeconds: 0
+                        });
+                    } catch (e) {
+                        // Common expected errors (ignore them):
+                        // 10007 = Unknown Member
+                        // 50013 = Missing Permissions
+                        // 50035 = Invalid Form Body (rare)
+                        if (client.config.debugmode && ![10007, 50013].includes(e.code)) {
+                            console.log(`Guild ${guild.id} failed to ban ${userid}:`, e.message);
                         }
                     }
-                });
-
-                await Promise.all(workers);
-        
-
-                // await con.query(`SELECT * FROM guilds`, async (err, row) => {
-                //     if(err) throw err;
-                //     await row.forEach(async (data) => {
-                //         let guild = await client.guilds.cache.get(data.guildid)
-                //         try {
-
-                //             if(guild != undefined) {
-                                // if(data.autobans) {
-                                //     // Only ban if the user is actually a member of this guild
-                                //     let member = await guild.members.cache.get(userid);
-                                //     if (!member) {
-                                //         try {
-                                //             member = await guild.members.fetch(userid);
-                                //         } catch {
-                                //             member = null; // User is not in this server
-                                //         }
-                                //     }
-                                //     if (member && member != null) {
-                                //         await guild.members.ban(userid, {
-                                //             reason: `${reason} | ${proof} | ${client.user.tag}`
-                                //         }).catch(e => {
-                                //             if(client.config.debugmode) {
-                                //                 console.log(`Guild Id: ${guild.id} failed to ban ${userid}.\n`, e.stack);
-                                //             }
-                                //         });
-                                //     }
-                                // }
-                                // if(data.autobans) {
-                                //     await guild.members.ban(userid, {
-                                //         reason: `${reason} | ${proof} | ${client.user.tag}`
-                                //     }).catch(e => {
-                                //         if(client.config.debugmode) {
-                                //             console.log(`Guild Id: ${guild.id} failed to ban ${userid}.\n`, e.stack);
-                                //         }
-                                //     });
-                                // };
-                                // if(data.logging != 'none') {
-                                //     let channel = await client.channels.cache.get(data.logging)
-                                //     if(channel != undefined) {
-                                //         await channel.send({ embeds: [embed], components: [] }).catch(e => {});
-                                //     }
-                                // }
-                         //   }
-                    //     } catch(e) {}
-                    // });
-                //});
+                }
             });
-        };
+
+            await Promise.all(workers);
+    
+
+            // await con.query(`SELECT * FROM guilds`, async (err, row) => {
+            //     if(err) throw err;
+            //     await row.forEach(async (data) => {
+            //         let guild = await client.guilds.cache.get(data.guildid)
+            //         try {
+
+            //             if(guild != undefined) {
+                            // if(data.autobans) {
+                            //     // Only ban if the user is actually a member of this guild
+                            //     let member = await guild.members.cache.get(userid);
+                            //     if (!member) {
+                            //         try {
+                            //             member = await guild.members.fetch(userid);
+                            //         } catch {
+                            //             member = null; // User is not in this server
+                            //         }
+                            //     }
+                            //     if (member && member != null) {
+                            //         await guild.members.ban(userid, {
+                            //             reason: `${reason} | ${proof} | ${client.user.tag}`
+                            //         }).catch(e => {
+                            //             if(client.config.debugmode) {
+                            //                 console.log(`Guild Id: ${guild.id} failed to ban ${userid}.\n`, e.stack);
+                            //             }
+                            //         });
+                            //     }
+                            // }
+                            // if(data.autobans) {
+                            //     await guild.members.ban(userid, {
+                            //         reason: `${reason} | ${proof} | ${client.user.tag}`
+                            //     }).catch(e => {
+                            //         if(client.config.debugmode) {
+                            //             console.log(`Guild Id: ${guild.id} failed to ban ${userid}.\n`, e.stack);
+                            //         }
+                            //     });
+                            // };
+                            // if(data.logging != 'none') {
+                            //     let channel = await client.channels.cache.get(data.logging)
+                            //     if(channel != undefined) {
+                            //         await channel.send({ embeds: [embed], components: [] }).catch(e => {});
+                            //     }
+                            // }
+                        //   }
+                //     } catch(e) {}
+                // });
+            //});
+        });
     });
     // Finished
     return true;
