@@ -157,6 +157,8 @@ async function addBan(client, con, userid, reason, proof, staffid) {
     // Insert
     await con.query(`SELECT * FROM bannedusers WHERE active=true AND userid="${userid}"`, async (err, row) => {
         if(err) throw err;
+        let isCurrentlyBanned = false;
+        if(row[0]) isCurrentlyBanned = true;
         await con.query(`INSERT INTO bannedusers (active, userid, reason, proof, bannedby, bannedat) VALUES (true, "${userid}", "${reason}", "${proof}", "${staffid}", "${datetime}")`, async (err, row) => {
             if(err) throw err;
             insertId = row.insertId;
@@ -210,8 +212,7 @@ async function addBan(client, con, userid, reason, proof, staffid) {
             } else {
                 console.log('Channel Send is UNDEFINED!')
             };
-
-
+            
             const guilds = await new Promise((resolve, reject) => {
                 con.query('SELECT * FROM guilds WHERE autobans=true', (err, rows) => {
                     if (err) reject(err);
