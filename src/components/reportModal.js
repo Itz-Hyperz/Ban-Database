@@ -6,10 +6,11 @@ module.exports = async function(client, con, interaction, data) {
 
     await interaction.deferReply({ ephemeral: true }).catch(e => {});
 
-    userid = userid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
+    userid = userid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "").replaceAll(' ', '');
     reason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     proof = proof.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     
+    if(isNaN(userid)) return interaction.editReply({content: `Input: \`${userid}\`\nis not a valid number. It should look like: \`123456789876543210\` so make sure your not including any text, spaces, or colons (\`:\`). __If you are reporting multiple people, you need to make multiple reports.__`}).catch(e => {});
     let user = await client.users.fetch(userid);
     if(!user) return interaction.editReply({content: 'The user you\'ve reported could not be found!'}).catch(e => {});
 
