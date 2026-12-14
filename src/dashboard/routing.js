@@ -53,8 +53,12 @@ module.exports = async function(client, con, app) {
     });
 
     app.get('/search', async function(req, res) {
-        res.render('search.ejs', { config: client.config, response: false });
+        res.render('search.ejs', { config: client.config, response: false, bans: [], searchedId: null });
     });
+
+    // app.get('/search', async function(req, res) {
+    //     res.render('search.ejs', { config: client.config, response: false });
+    // });
 
     app.get('/report', backend.checkAuth, async function(req, res) {
         res.render('report.ejs', { config: client.config });
@@ -261,15 +265,30 @@ module.exports = async function(client, con, app) {
 
     app.post('/backend/search', async function(req, res) {
         let userid = await client.utils.sanitize(req.body.userid);
-        if(!userid) return res.render('search.ejs', { config: client.config, response: false });
-        await con.query(`SELECT * FROM bannedusers WHERE userid="${userid}"`, async function(err, row) {
+        if(!userid) return res.render('search.ejs', { config: client.config, response: false, bans: [], searchedId: null });
+        await con.query(`SELECT * FROM bannedusers WHERE userid="${userid}" ORDER BY active DESC, banid DESC`, async function(err, row) {
             if(err) throw err;
-            let sorted = row.sort((a, b) => Number(b.active) - Number(a.active));
-            let bans = sorted;
-            if(!row.length) bans = [];
-            res.render('search.ejs', { config: client.config, response: true, bans: bans });
+            const bans = row || [];
+            res.render('search.ejs', {
+                config: client.config,
+                response: true,
+                bans: bans,
+                searchedId: userid
+            });
         });
     });
+
+    // app.post('/backend/search', async function(req, res) {
+    //     let userid = await client.utils.sanitize(req.body.userid);
+    //     if(!userid) return res.render('search.ejs', { config: client.config, response: false });
+    //     await con.query(`SELECT * FROM bannedusers WHERE userid="${userid}"`, async function(err, row) {
+    //         if(err) throw err;
+    //         let sorted = row.sort((a, b) => Number(b.active) - Number(a.active));
+    //         let bans = sorted;
+    //         if(!row.length) bans = [];
+    //         res.render('search.ejs', { config: client.config, response: true, bans: bans });
+    //     });
+    // });
 
     app.post('/backend/bans/add', backend.checkAuth, async function(req, res) {
         await con.query(`SELECT * FROM staff WHERE userid="${req.session.passport.user.id}"`, async (err, row) => {
