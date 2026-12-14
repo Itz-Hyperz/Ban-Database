@@ -155,13 +155,15 @@ async function addBan(client, con, userid, reason, proof, staffid) {
     proof = await proof.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     staffid = await staffid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
     // Insert
-    await con.query(`SELECT * FROM bannedusers WHERE active=true AND userid="${userid}"`, async (err, row) => {
+    await con.query(`SELECT * FROM bannedusers WHERE AND userid="${userid}"`, async (err, row) => {
         if(err) throw err;
         let isCurrentlyBanned = false;
-        if(row[0]) isCurrentlyBanned = true;
-        await con.query(`INSERT INTO bannedusers (active, userid, reason, proof, bannedby, bannedat) VALUES (true, "${userid}", "${reason}", "${proof}", "${staffid}", "${datetime}")`, async (err, row) => {
+        if(row.some(o => o.active == true)) isCurrentlyBanned = true;
+        const activeCount = await row.filter(item => item.active).length;
+        const totalBanCount = row.length;
+        await con.query(`INSERT INTO bannedusers (active, userid, reason, proof, bannedby, bannedat) VALUES (true, "${userid}", "${reason}", "${proof}", "${staffid}", "${datetime}")`, async (err, newRow) => {
             if(err) throw err;
-            insertId = row.insertId;
+            insertId = newRow.insertId;
             // Push
             let useProof = false;
             if(proof.includes('http')) {
@@ -179,6 +181,8 @@ async function addBan(client, con, userid, reason, proof, staffid) {
             .addFields(
                 { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
                 { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
+                { name: "Active Ban Count:", value: `${activeCount.toLocaleString()}`, inline: false },
+                { name: "Total Ban Count:", value: `${totalBanCount.toLocaleString()}`, inline: true },
                 { name: "Reason", value: `${reason}`, inline: false },
             )
             .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
@@ -191,7 +195,9 @@ async function addBan(client, con, userid, reason, proof, staffid) {
             .addFields(
                 { name: "__Banned User__", value: `**ID:** ${user.id}\n**Tag:** [||\`${user.tag}\`||](https://discord.com/users/${user.id})`, inline: true },
                 { name: "__Staff Member__", value: `**ID:** ${staff.id}\n**Tag:** [${staff.tag}](https://discord.com/users/${staff.id})`, inline: true },
-                { name: "Reason", value: `${reason}`, inline: false },
+                { name: "Active Ban Count:", value: `${activeCount.toLocaleString()}`, inline: false },
+                { name: "Total Ban Count:", value: `${totalBanCount.toLocaleString()}`, inline: true },
+                { name: `Reason`, value: `${reason}`, inline: false },
             )
             .setFooter({ text: `Ban ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
             if(useProof) alertEmbed.setImage(proof);
@@ -212,7 +218,7 @@ async function addBan(client, con, userid, reason, proof, staffid) {
             } else {
                 console.log('Channel Send is UNDEFINED!')
             };
-            
+
             const guilds = await new Promise((resolve, reject) => {
                 con.query('SELECT * FROM guilds WHERE autobans=true', (err, rows) => {
                     if (err) reject(err);
