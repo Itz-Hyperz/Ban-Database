@@ -260,7 +260,7 @@ module.exports = async function(client, con, app) {
     });
 
     app.post('/backend/search', async function(req, res) {
-        let userid = req.body.userid;
+        let userid = await client.utils.sanitize(req.body.userid);
         if(!userid) return res.render('search.ejs', { config: client.config, response: false });
         await con.query(`SELECT * FROM bannedusers WHERE userid="${userid}"`, async function(err, row) {
             if(err) throw err;
@@ -318,13 +318,14 @@ module.exports = async function(client, con, app) {
     });
 
     app.post('/backend/create/report', backend.checkAuth, async function(req, res) {
-        let userid = req.body.userid;
-        let reason = req.body.reason;
-        let proof = req.body.proof;
+        let userid = await client.utils.sanitize(req.body.userid);
+        let reason = await client.utils.sanitize(req.body.reason);
+        let proof = await client.utils.sanitize(req.body.proof);
 
         let reporter = await client.users.fetch(req.session.passport.user.id)
-        let user = await client.users.fetch(userid)
 
+        if(isNaN(userid)) return res.send(`Input: ${userid} is not a valid number. It should look like: \`123456789876543210\` so make sure your not including any text, spaces, or colons (:). If you are reporting multiple people, you need to make multiple reports.`).catch(e => {});
+        let user = await client.users.fetch(userid)
         if(!user) return res.redirect('/report');
 
         await con.query(`INSERT INTO reports (status, userid, reason, proof, reportedby) VALUES (0, "${userid}", "${reason}", "${proof}", "${reporter.id}")`, async (err, row) => {
@@ -367,7 +368,7 @@ module.exports = async function(client, con, app) {
     });
 
     app.post('/backend/create/appeal', backend.checkAuth, async function(req, res) {
-        let reason = req.body.reason;
+        let reason = await client.utils.sanitize(req.body.reason);
         let user = await client.users.fetch(req.session.passport.user.id)
 
         if(!user) return res.redirect('/appeal');
