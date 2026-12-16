@@ -69,10 +69,12 @@ const init = async function() {
         console.log(chalk.bold(chalk.blueBright(str)));
     });
     try {
+        const enableProgram = process.env.PTD_PROGRAM_ENABLED === '1';
+        if (!enableProgram) client.login(client.config.token).catch(function(e) { console.log(e) });
         if (useSQL) {
             try {
                 const stuff = client.config.database
-                con = mysql.createPool({ charset: 'UTF8MB4_UNICODE_CI', ...stuff })
+                con = mysql.createPool(stuff)
                 setTimeout(function() {
                     console.log(`${chalk.yellowBright('[SQL Manager]')} MySQL Successfully Connected!`)
                 }, 4000);
@@ -93,12 +95,9 @@ const init = async function() {
             }
         }
 
-        await require('./program').initialize(client, con);
-        const app = express();
-        const extensions = readdirSync(join(__dirname, 'extensions'));
-        for (const extension of extensions) {
-            await require('./extensions/' + extension)(client, con, app);
-        }
+        const app = express()
+        const programPool = enableProgram ? await require('./program').start(client, app) : null;
+        if (!programPool) app.listen(client.config.port)
 
         // Ready File Handling Slash Commands
 
@@ -110,31 +109,42 @@ const init = async function() {
             client.on(name, event.bind(null, client, con));
             delete require.cache[require.resolve(`./events/${e}`)];
         });
-        await client.login(client.config.token);
-        if (client.program) app.listen(client.config.port, '127.0.0.1');
-        else app.listen(client.config.port);
+        if (programPool) {
+            try {
+                await client.login(client.config.token);
+                app.listen(client.config.port);
+            } catch (error) {
+                programPool.end();
+                throw error;
+            }
+        }
 
         setTimeout(async function() {
             let currver = require('../package.json').version
             let request = await axios({
                 method: 'get',
                 url: `https://raw.githubusercontent.com/Itz-Hyperz/version-pub-api/main/versions.json`,
-                headers: {Accept: 'application/json, text/plain, */*','User-Agent': '*' },
-                timeout: 5000
-            }).catch(() => null);
-            if (!request) return;
+                headers: {Accept: 'application/json, text/plain, */*','User-Agent': '*' }
+            });
             let latestver = request.data.ban_database
             if(latestver != currver) {
                 console.log(`${chalk.blueBright(`[Version Manager]`)} ${chalk.red(`You are not on the latest version. Current Version: ${chalk.yellow(currver)} | Latest Version: ${chalk.blueBright(latestver)}`)}`)
             } else {
                 console.log(`${chalk.blueBright(`[Version Manager]`)} You are on the latest version - ${chalk.white(currver)}`)
             }
+
+            setTimeout(function() {
+                // Extension Handler
+                const extensions = readdirSync(join(__dirname, `./`, `extensions`));
+                for(let ext of extensions) {
+                    const extName = ext.split('.')[0];
+                    console.log(`${chalk.magentaBright('[Extension Manager]')} ${extName} - Loaded`);
+                    require(`./extensions/${ext}`)(client, con, app);
+                };
+            }, 3000)
         }, 150)
     } catch(e) {
         console.log(e)
-        process.exitCode = 1;
-        await client.destroy();
-        con?.end();
     }
 }
 

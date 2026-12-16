@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { createHmac, randomBytes } = require('node:crypto');
+const { promisify } = require('node:util');
 const mysql = require('mysql');
 const express = require('express');
 const createDb = require('../src/program/database');
@@ -10,7 +11,10 @@ const organizations = require('../src/program/organizations');
 const verification = require('../src/program/verification');
 const { notifications } = require('../src/program/notifications');
 const { readSettings } = require('../src/program');
-const { DAY } = require('../src/program/validation');
+const { DAY, HOUR } = require('../src/program/validation');
+const programHttp = require('../src/program/http');
+const { tables } = require('../src/program/schema');
+const migrate = require('../migrations/migrate-affiliate-partner-program');
 const { submitFixture } = require('../examples/store-fixture');
 
 const ids = {
@@ -47,12 +51,17 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     skip: process.env.PTD_TEST_DB_PORT ? false : 'Configure PTD_TEST_DB_PORT to run the database and web integration suite.'
 }, async t => {
     const database = 'ptd_test_' + randomBytes(8).toString('hex');
+    const draftDatabase = database + '_draft';
     const sql = {
         host: '127.0.0.1', port: Number(process.env.PTD_TEST_DB_PORT), user: process.env.PTD_TEST_DB_USER || 'root',
         password: process.env.PTD_TEST_DB_PASSWORD || '', charset: 'UTF8MB4_UNICODE_CI'
     };
     const root = mysql.createPool({ ...sql, multipleStatements: true });
     const pool = mysql.createPool({ ...sql, database, connectionLimit: 8 });
+    const migrationConnection = mysql.createConnection({ ...sql, database });
+    const draftConnection = mysql.createConnection({ ...sql, database: draftDatabase });
+    const migrateQuery = promisify(migrationConnection.query).bind(migrationConnection);
+    const draftQuery = promisify(draftConnection.query).bind(draftConnection);
     const rootDb = createDb(root);
     const db = createDb(pool);
     let server;
@@ -62,6 +71,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             await new Promise(resolve => server.close(resolve));
         }
         await new Promise(resolve => pool.end(resolve));
+        await promisify(migrationConnection.end).call(migrationConnection);
+        await promisify(draftConnection.end).call(draftConnection);
+        await rootDb.query('DROP DATABASE IF EXISTS ??', [draftDatabase]);
         await rootDb.query('DROP DATABASE IF EXISTS ??', [database]);
         await new Promise(resolve => root.end(resolve));
     });
@@ -69,10 +81,50 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     await db.query('INSERT INTO staff (userid) VALUES (?)', [ids.staff]);
     await db.query('INSERT INTO appeals (userid, reason, status) VALUES (?, ?, 0)', [ids.customer, 'Fixture appeal']);
     await db.query('INSERT INTO bannedusers (userid, active) VALUES (?, TRUE)', [ids.customer]);
-    const migration = definition('migrations/001-affiliate-partner-program.sql');
-    await rootDb.query('USE ??; ' + migration, [database]);
-    await rootDb.query('USE ??; ' + migration, [database]);
-    assert.equal((await db.query('SELECT COUNT(*) AS count FROM bannedusers'))[0].count, 1);
+    await t.test('migration refuses table collisions, resumes a partial install and preserves draft rows on rename', async () => {
+        await db.query('CREATE TABLE notifications (id INT PRIMARY KEY)');
+        await db.query('INSERT INTO notifications VALUES (17)');
+        await assert.rejects(migrate(migrateQuery), /conflicting tables: notifications/);
+        assert.deepEqual(await db.query('SHOW TABLES LIKE ?', ['organizations']), []);
+        assert.equal((await db.query('SELECT id FROM notifications'))[0].id, 17);
+        await db.query('DROP TABLE notifications');
+        const ddl = definition('migrations/001-affiliate-partner-program.sql');
+        await migrateQuery(ddl.split(';')[0]);
+        await migrate(migrateQuery);
+        await migrate(migrateQuery);
+        assert.equal((await db.query('SELECT COUNT(*) AS count FROM bannedusers'))[0].count, 1);
+        assert.equal((await db.query('SELECT reason FROM appeals WHERE appealid = 1'))[0].reason, 'Fixture appeal');
+
+        await rootDb.query(definition('install.sql').replace(/\bbandb\b/g, draftDatabase));
+        const tablePattern = new RegExp('\\b(' + tables.join('|') + ')\\b', 'g');
+        const earlyDraft = ddl.replace(tablePattern, 'ptd_$1').replaceAll(" COMMENT='affiliate-partner-program/001'", '');
+        await rootDb.query('USE ??; ' + earlyDraft, [draftDatabase]);
+        const parent = await draftQuery('INSERT INTO ptd_organizations ' +
+            '(slug, name, tier, website, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ['early-draft', 'Early draft organization', 'partner', 'https://example.test', 'Fixture', 1, 1]);
+        await draftQuery('INSERT INTO ptd_representatives VALUES (?, ?)', [parent.insertId, ids.rep]);
+        await assert.rejects(migrate(draftQuery), /Draft tables detected/);
+        await draftQuery('ALTER TABLE ptd_discord_roles ADD COLUMN fixture_only INT');
+        await assert.rejects(migrate(draftQuery, { renameDraft: true }), /Draft table does not match/);
+        await draftQuery('ALTER TABLE ptd_discord_roles DROP COLUMN fixture_only');
+        await migrate(draftQuery, { renameDraft: true });
+        await migrate(draftQuery, { renameDraft: true });
+        const remaining = await draftQuery('SELECT o.slug, r.user_id FROM organizations o JOIN representatives r ON r.organization_id = o.id');
+        assert.deepEqual(remaining.map(row => ({ ...row })), [{ slug: 'early-draft', user_id: ids.rep }]);
+        assert.equal((await draftQuery('SHOW TABLES LIKE ?', ['ptd\\_%'])).length, 0);
+        await assert.rejects(draftQuery('INSERT INTO representatives VALUES (?, ?)', [parent.insertId + 1, ids.rep]),
+            { code: 'ER_NO_REFERENCED_ROW_2' });
+    });
+
+    await t.test('program rejects an unsupported MySQL escaping mode', async () => {
+        const unsafe = mysql.createPool({ ...sql, database, connectionLimit: 1 });
+        try {
+            await promisify(unsafe.query).call(unsafe, "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'");
+            await assert.rejects(createDb(unsafe).query('SELECT ?', ['test']), /requires NO_BACKSLASH_ESCAPES to be disabled/);
+        } finally {
+            await promisify(unsafe.end).call(unsafe);
+        }
+    });
 
     const deliveries = [];
     let dmBlocked = true;
@@ -101,7 +153,8 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     const checks = verification(db, orgs, discord, settings, now);
     const outbox = notifications(db, orgs, discord, settings, config.botOwners, () => ids.bot, now);
     const app = express();
-    await require('../src/dashboard/routing')({ config, program: { db, settings, orgs, checks } }, pool, app);
+    app.use(programHttp({ config, program: { db, settings, orgs, checks } }));
+    app.get('/auth/discord', (req, res) => res.send('Legacy sign-in'));
     server = await new Promise(resolve => {
         const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
     });
@@ -119,10 +172,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const signature = createHmac('sha256', settings.sessionSecret).update(sid).digest('base64').replace(/=+$/, '');
         const csrf = randomBytes(32).toString('hex');
         const expires = Date.now() + DAY;
-        const session = { cookie: { secure: true, originalMaxAge: DAY, expires: new Date(expires) }, passport: { user: { id: actor } },
+        const session = { cookie: { secure: true, originalMaxAge: DAY, expires: new Date(expires) }, passport: { user: actor },
             programCsrf: csrf };
-        await db.query('INSERT INTO ptd_web_sessions (sid, data, expires_at) VALUES (?, ?, ?)', [sid, JSON.stringify(session), expires]);
-        return { csrf, cookie: 'connect.sid=' + encodeURIComponent('s:' + sid + '.' + signature) };
+        await db.query('INSERT INTO web_sessions (sid, data, expires_at) VALUES (?, ?, ?)', [sid, JSON.stringify(session), expires]);
+        return { csrf, cookie: '__Host-ptd-program=' + encodeURIComponent('s:' + sid + '.' + signature) };
     }
     async function proof(source, product = 'general') {
         const id = await checks.create(appeal, ids.staff, 'staff', profile.slug, product, source);
@@ -230,14 +283,27 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     await t.test('OAuth session protections, staff dashboard, and representative-only credential setup', async () => {
         const anonymous = await request('/program/admin');
         assert.equal(anonymous.status, 302);
-        assert.equal(anonymous.headers.get('location'), '/auth/discord');
-        const start = await request('/auth/discord');
-        assert.ok(new URL(start.headers.get('location')).searchParams.get('state'));
-        assert.match(start.headers.get('set-cookie'), /Secure/);
+        assert.equal(anonymous.headers.get('location'), '/program/auth/discord');
+        const start = await request('/program/auth/discord');
+        const parameters = new URL(start.headers.get('location')).searchParams;
+        assert.ok(parameters.get('state'));
+        assert.equal(parameters.get('scope'), 'identify');
+        assert.equal(parameters.get('redirect_uri'), settings.origin + '/program/auth/discord/callback');
+        const oauthSession = start.headers.get('set-cookie');
+        assert.match(oauthSession, /^__Host-ptd-program=.*; Path=\/.*; Secure/);
+        assert.equal((await request('/program/auth/discord/callback?code=test&state=invalid', {
+            headers: { Cookie: oauthSession.split(';')[0] }
+        })).status, 403);
+        const legacy = await request('/auth/discord');
+        assert.equal(await legacy.text(), 'Legacy sign-in');
+        assert.equal(legacy.headers.get('set-cookie'), null);
         const admin = await signedSession(owner);
         const nonAdmin = await signedSession(ids.staff);
         const rep = await signedSession(ids.rep);
         const customer = await signedSession(ids.customer);
+        assert.equal((await request('/program/admin', {
+            headers: { Cookie: admin.cookie.replace('__Host-ptd-program', 'connect.sid') }
+        })).status, 302);
         assert.equal((await request('/program/admin', { headers: { Cookie: admin.cookie } })).status, 200);
         assert.equal((await request('/program/admin', { headers: { Cookie: nonAdmin.cookie } })).status, 403);
         assert.match(await (await request('/program/admin/' + profile.slug, { headers: { Cookie: admin.cookie } })).text(), /Recent notification deliveries/);
@@ -250,6 +316,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
         });
         assert.equal(unsafe.status, 403);
+        assert.equal((await request('/program/integration/' + profile.slug, {
+            method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: '0'.repeat(64), action: 'issue' })
+        })).status, 403);
         const response = await request('/program/integration/' + profile.slug, {
             method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
             body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
@@ -281,7 +351,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const retries = await Promise.all([storeResult(key, body), storeResult(key, body)]);
         for (const response of retries) assert.deepEqual(await response.json(), stored);
         assert.equal((await storeResult(key, { ...body, status: 'not_confirmed' })).status, 409);
-        const [logs] = await db.query('SELECT COUNT(*) AS count FROM ptd_verification_audit WHERE verification_id = ? AND actor = ?', [id, 'store']);
+        const [logs] = await db.query('SELECT COUNT(*) AS count FROM verification_audit WHERE verification_id = ? AND actor = ?', [id, 'store']);
         assert.equal(logs.count, 1);
         const expiring = await proof('store', 'expiring-code');
         time += 15 * 60000 + 1;
@@ -289,11 +359,14 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const failed = await proof('store', 'non-stocked');
         assert.equal((await storeResult(key, { code: failed.code, product: 'non-stocked', status: 'unavailable' })).status, 200);
         assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows.find(row => row.id === failed.id).status, 'unavailable');
+        const retry = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'non-stocked', 'store');
+        assert.notEqual(retry, failed.id);
+        assert.equal(await checks.create(appeal, ids.customer, 'customer', profile.slug, 'non-stocked', 'store'), retry);
         const manual = await proof('manual');
         await assert.rejects(checks.attest(ids.otherRep, profile.slug, manual.code, 'general', 'verified'), { code: 'forbidden' });
         assert.equal((await checks.attest(ids.rep, profile.slug, manual.code, 'general', 'verified')).status, 'verified');
         await checks.customerAction(appeal, ids.customer, manual.id, 'withdraw');
-        const [withdrawn] = await db.query('SELECT outcome, challenge FROM ptd_verifications WHERE id = ?', [manual.id]);
+        const [withdrawn] = await db.query('SELECT outcome, challenge FROM verifications WHERE id = ?', [manual.id]);
         assert.deepEqual({ ...withdrawn }, { outcome: null, challenge: null });
         const outstanding = await proof('manual', 'example-editor');
         await assert.rejects(orgs.manualPolicy(ids.rep, profile.slug, false, false), { code: 'invalid_input' });
@@ -315,8 +388,16 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal((await get('/api/v1/store/health', next)).status, 401);
         assert.equal((await orgs.inspect(ids.rep, profile.slug)).roles.length, 3);
         const revoke = (await orgs.credential(ids.rep, profile.slug, 'issue')).token;
+        const outstandingStore = await proof('store', 'revocation-check');
         await orgs.credential(ids.rep, profile.slug, 'revoke', true);
         assert.equal((await get('/api/v1/store/health', revoke)).status, 401);
+        await assert.rejects(checks.customerAction(appeal, ids.customer, outstandingStore.id, 'code'), { code: 'integration_disabled' });
+        const replacement = (await orgs.credential(ids.rep, profile.slug, 'issue')).token;
+        assert.equal((await storeResult(replacement, { code: outstandingStore.code, product: 'revocation-check', status: 'verified' })).status, 404);
+        const orgId = (await orgs.inspect(owner, profile.slug, true)).id;
+        await db.query('UPDATE program_limits SET hits = 120 WHERE bucket = ? AND window_start = ?',
+            ['store:' + orgId, Math.floor(time / HOUR) * HOUR]);
+        assert.equal((await get('/api/v1/store/health', replacement)).status, 429);
         await orgs.status(owner, profile.slug, 'removed', true, 'fixture');
         assert.equal((await orgs.publicList()).affiliates.length, 0);
         await assert.rejects(orgs.status(owner, profile.slug, 'active'), { code: 'organization_removed' });
@@ -324,8 +405,8 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.ok(deliveries.some(row => row.recipient === ids.rep && row.message.includes('was removed')));
         time += 2 * DAY + 1;
         await checks.prune();
-        assert.equal((await db.query('SELECT COUNT(*) AS count FROM ptd_verifications'))[0].count, 0);
-        assert.equal((await db.query('SELECT COUNT(*) AS count FROM ptd_verification_audit'))[0].count, 0);
+        assert.equal((await db.query('SELECT COUNT(*) AS count FROM verifications'))[0].count, 0);
+        assert.equal((await db.query('SELECT COUNT(*) AS count FROM verification_audit'))[0].count, 0);
         assert.equal((await db.query('SELECT COUNT(*) AS count FROM appeals WHERE status = 0'))[0].count, 1);
         time += 90 * DAY;
         assert.equal((await get('/api/v1/store/health', foreign)).status, 401);

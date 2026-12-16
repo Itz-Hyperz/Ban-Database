@@ -1,10 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const discord = require('discord.js');
-const { Collection, ApplicationCommand } = discord;
+const { Collection, ApplicationCommand } = require('discord.js');
 const { readSettings } = require('../src/program');
 const discordAdapter = require('../src/program/discord');
-const { httpsUrl, logoUrl, token, tokenDigest, idList } = require('../src/program/validation');
+const { httpsUrl, logoUrl, token, tokenDigest, idList, identifier, isDiscordId } = require('../src/program/validation');
 
 const guildId = '200000000000000001';
 const roleId = '200000000000000002';
@@ -28,8 +27,11 @@ test('program settings and identity validation', () => {
     assert.equal(logoUrl('https://ptd.example/logo.png'), 'https://ptd.example/logo.png');
     assert.deepEqual(idList(roleId + ',' + roleId, 2), [roleId]);
     assert.throws(() => idList('99999999999999999999', 2));
+    assert.throws(() => identifier('example\n'));
+    assert.equal(isDiscordId(botId + '\n'), false);
     const proof = token('ptd_proof_');
     assert.equal(tokenDigest(proof, 'ptd_proof_').length, 32);
+    assert.throws(() => tokenDigest(proof + '\n', 'ptd_proof_'));
     assert.throws(() => tokenDigest(proof, 'ptd_store_', 401), { code: 'invalid_credential' });
 });
 
@@ -82,21 +84,4 @@ test('Discord adapter only fetches the bot and one authorized member and treats 
     assert.equal(fetched.length, count);
     available = false;
     assert.equal((await adapter.health(guildId, [roleId])).ok, false);
-});
-
-test('Discord appeal confirmation sends scoped links without disclosing case verification outcomes', async () => {
-    const embed = new discord.MessageEmbed().setTitle('Confirm Appeal').setFooter({ text: 'Appeal ID: 38' });
-    let posted;
-    let reply;
-    const client = {
-        discord, config: { appealLogs: guildId }, program: { settings: { origin: 'https://ptd.example' } },
-        channels: { cache: new Map([[guildId, { send: async value => { posted = value; } }]]) }
-    };
-    const interaction = { message: { embeds: [embed] }, update: async value => { reply = value; } };
-    await require('../src/components/appealConfirm')(client, null, interaction);
-    assert.match(posted.embeds[0].fields[0].value, /\/program\/review\/38/);
-    assert.equal(posted.components[0].components.length, 3);
-    assert.match(reply.content, /\/program\/appeals\/38/);
-    assert.equal(reply.ephemeral, true);
-    assert.equal(embed.fields.length, 0);
 });

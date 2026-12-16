@@ -1,8 +1,11 @@
 const database = require('./database');
+const mysql = require('mysql');
 const organizations = require('./organizations');
 const verification = require('./verification');
 const discordAdapter = require('./discord');
 const { notifications } = require('./notifications');
+const { assertSchema } = require('./schema');
+const programHttp = require('./http');
 const { HOUR, httpsUrl, discordId, isDiscordId } = require('./validation');
 
 function readSettings(config, env = process.env) {
@@ -28,22 +31,30 @@ function readSettings(config, env = process.env) {
     };
 }
 
-async function initialize(client, pool) {
+async function start(client, app) {
     const settings = readSettings(client.config);
-    if (!settings) return;
+    if (!settings) return null;
+    const pool = mysql.createPool({ ...client.config.database, charset: 'UTF8MB4_UNICODE_CI' });
     const db = database(pool);
-    // Fail at startup when deployment missed the migration, before Discord accepts program commands.
     try {
-        await db.query('SELECT 1 FROM ptd_web_sessions LIMIT 1');
-    } catch {
-        throw new Error('The PTD program database is unavailable. Verify connectivity and apply migration 001.');
+        await assertSchema(db.query);
+        configure(client, app, db, settings);
+        return pool;
+    } catch (error) {
+        pool.end();
+        throw error;
     }
+}
+
+function configure(client, app, db, settings) {
     const discord = discordAdapter(client);
     const owners = client.config.botOwners;
     const orgs = organizations(db, discord, settings, owners);
     const checks = verification(db, orgs, discord, settings);
     const outbox = notifications(db, orgs, discord, settings, owners, () => client.user.id);
     client.program = { db, settings, orgs, checks, outbox };
+    app.locals.programEnabled = true;
+    app.use(programHttp(client));
     const background = (name, action) => () => action().catch(() => console.error('[PTD Program] ' + name + ' failed.'));
     const delivery = background('Notification delivery', outbox.deliver);
     const cleanup = background('Retention cleanup', checks.prune);
@@ -55,4 +66,4 @@ async function initialize(client, pool) {
     });
 }
 
-module.exports = { initialize, readSettings };
+module.exports = { start, readSettings };

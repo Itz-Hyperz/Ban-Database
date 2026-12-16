@@ -13,8 +13,8 @@ function verification(db, orgs, discord, settings, now = Date.now) {
     async function limit(bucket, max) {
         const window = Math.floor(now() / HOUR) * HOUR;
         const allowed = await db.transaction(async query => {
-            await query('INSERT IGNORE INTO ptd_program_limits (bucket, window_start) VALUES (?, ?)', [bucket, window]);
-            const result = await query('UPDATE ptd_program_limits SET hits = hits + 1 WHERE bucket = ? AND window_start = ? AND hits < ?',
+            await query('INSERT IGNORE INTO program_limits (bucket, window_start) VALUES (?, ?)', [bucket, window]);
+            const result = await query('UPDATE program_limits SET hits = hits + 1 WHERE bucket = ? AND window_start = ? AND hits < ?',
                 [bucket, window, max]);
             return result.affectedRows === 1;
         });
@@ -22,7 +22,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
     }
 
     async function log(query, id, actor, action, actorId = null) {
-        await query('INSERT INTO ptd_verification_audit (verification_id, actor, actor_id, action, created_at) VALUES (?, ?, ?, ?, ?)',
+        await query('INSERT INTO verification_audit (verification_id, actor, actor_id, action, created_at) VALUES (?, ?, ?, ?, ?)',
             [id, actor, actor === 'customer' ? null : actorId, action, now()]);
     }
 
@@ -72,7 +72,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             const records = await query('SELECT v.*, o.slug, o.name, o.status AS organization_status, ' +
                 'o.access_version AS current_access, o.discord_version AS current_discord, ' +
                 'o.manual_enabled, o.manual_version AS current_manual ' +
-                'FROM ptd_verifications v JOIN ptd_organizations o ON o.id = v.organization_id ' +
+                'FROM verifications v JOIN organizations o ON o.id = v.organization_id ' +
                 'WHERE v.appeal_id = ? AND v.delete_after > ? ORDER BY v.created_at DESC, v.id LIMIT 21 OFFSET ?',
             [appeal.appealid, now(), (page - 1) * 20]);
             for (const record of records.slice(0, 20)) await log(query, record.id, audience, 'viewed', actor);
@@ -102,14 +102,17 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             requireValue(source !== 'manual' || org.manual_enabled, 'Representative verification is disabled for this organization.',
                 409, 'integration_disabled');
             const time = now();
-            const [existing] = await query('SELECT * FROM ptd_verifications WHERE appeal_id = ? AND organization_id = ? ' +
-                'AND product = ? AND source = ? AND delete_after > ? ORDER BY created_at DESC LIMIT 1',
-            [current.appealid, org.id, product, source, time]);
-            if (existing && !['expired', 'withdrawn', 'invalidated', 'revoked', 'unavailable'].includes(state(existing, org))) {
-                return existing.id;
-            }
+            const [existing] = await query('SELECT id FROM verifications WHERE appeal_id = ? AND organization_id = ? ' +
+                'AND product = ? AND source = ? AND delete_after > ? AND access_version = ? ' +
+                'AND (source <> ? OR discord_version = ?) AND (source <> ? OR manual_version = ?) ' +
+                'AND ((state = ? AND created_at > ?) OR (state = ? AND consent_at > ?) OR ' +
+                '(state = ? AND outcome <> ? AND fresh_until > ?)) ORDER BY created_at DESC, id LIMIT 1',
+            [current.appealid, org.id, product, source, time, org.access_version, 'discord', org.discord_version,
+                'manual', org.manual_version, 'awaiting_consent', time - DAY, 'authorized', time - DAY,
+                'completed', 'unavailable', time]);
+            if (existing) return existing.id;
             const id = randomUUID();
-            await query('INSERT INTO ptd_verifications (id, appeal_id, organization_id, product, source, state, ' +
+            await query('INSERT INTO verifications (id, appeal_id, organization_id, product, source, state, ' +
                 'access_version, discord_version, manual_version, created_at, delete_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [id, current.appealid, org.id, product, source, 'awaiting_consent',
                 org.access_version, org.discord_version, org.manual_version, time, time + settings.retentionDays * DAY]);
@@ -120,7 +123,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
 
     async function lookup(query, id, lock = false) {
         requireValue(typeof id === 'string' && idPattern.test(id), 'Enter a valid verification request ID.');
-        const [row] = await query('SELECT * FROM ptd_verifications WHERE id = ? AND delete_after > ?' +
+        const [row] = await query('SELECT * FROM verifications WHERE id = ? AND delete_after > ?' +
             (lock ? ' FOR UPDATE' : ''), [id, now()]);
         requireValue(row, 'Verification request not found.', 404, 'not_found');
         return row;
@@ -130,7 +133,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
         // Lifecycle, credentials and results serialize on the organization before locking the request.
         const initial = await lookup(query, id);
         requireValue(initial.appeal_id === Number(appealId), 'Verification request not found.', 404, 'not_found');
-        const [org] = await query('SELECT * FROM ptd_organizations WHERE id = ? FOR UPDATE', [initial.organization_id]);
+        const [org] = await query('SELECT * FROM organizations WHERE id = ? FOR UPDATE', [initial.organization_id]);
         return { org, record: await lookup(query, id, true) };
     }
 
@@ -143,7 +146,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             const appeal = await caseAccess(query, appealId, actor, 'customer', true);
             if (action === 'withdraw') {
                 if (record.state === 'withdrawn') return;
-                await query('UPDATE ptd_verifications SET state = ?, outcome = NULL, consent_at = NULL, verified_at = NULL, ' +
+                await query('UPDATE verifications SET state = ?, outcome = NULL, consent_at = NULL, verified_at = NULL, ' +
                     'fresh_until = NULL, challenge = NULL, challenge_until = NULL WHERE id = ?', ['withdrawn', id]);
                 await log(query, id, 'customer', 'withdrawn');
                 return;
@@ -153,15 +156,20 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             if (action === 'consent') {
                 if (current === 'authorized') return;
                 requireValue(current === 'awaiting_consent', 'This request is no longer awaiting consent.', 409, 'request_inactive');
-                await query('UPDATE ptd_verifications SET state = ?, consent_at = ? WHERE id = ?', ['authorized', now(), id]);
+                await query('UPDATE verifications SET state = ?, consent_at = ? WHERE id = ?', ['authorized', now(), id]);
                 await log(query, id, 'customer', 'consented');
                 return;
             }
             requireValue(current === 'authorized' && record.source !== 'discord',
                 'This request cannot issue a verification code.', 409, 'request_inactive');
+            if (record.source === 'store') {
+                const [key] = await query('SELECT 1 FROM store_credentials WHERE organization_id = ? AND expires_at > ?',
+                    [org.id, now()]);
+                requireValue(key, 'The organization has no active store integration.', 409, 'integration_disabled');
+            }
             const code = token(CHALLENGE_PREFIX);
             const expiresAt = Math.min(now() + CHALLENGE_LIFETIME, record.consent_at + DAY, record.delete_after);
-            await query('UPDATE ptd_verifications SET challenge = ?, challenge_until = ? WHERE id = ?',
+            await query('UPDATE verifications SET challenge = ?, challenge_until = ? WHERE id = ?',
                 [tokenDigest(code, CHALLENGE_PREFIX), expiresAt, id]);
             await log(query, id, 'customer', 'code_issued');
             return { code, expiresAt, organization: org.slug, name: org.name, product: record.product, source: record.source };
@@ -171,7 +179,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
     async function complete(query, record, outcome, actor, actorId) {
         const verifiedAt = now();
         const freshUntil = Math.min(verifiedAt + DAY, record.delete_after);
-        await query('UPDATE ptd_verifications SET state = ?, outcome = ?, verified_at = ?, fresh_until = ? WHERE id = ?',
+        await query('UPDATE verifications SET state = ?, outcome = ?, verified_at = ?, fresh_until = ? WHERE id = ?',
             ['completed', outcome, verifiedAt, freshUntil, record.id]);
         await log(query, record.id, actor, outcome, actorId);
         return { ...record, state: 'completed', outcome, verified_at: verifiedAt, fresh_until: freshUntil };
@@ -184,9 +192,10 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             const data = await withRequest(query, id, appealId);
             const { org, record } = data;
             const appeal = await caseAccess(query, appealId, actor, 'staff', true);
-            requireValue(appeal.status === 0 && state(record, org) === 'authorized' && record.source === 'discord',
+            requireValue(appeal.status === 0 && appeal.userid === caseData.userid && isDiscordId(appeal.userid) &&
+                state(record, org) === 'authorized' && record.source === 'discord',
                 'This Discord request requires current customer consent on an open appeal.', 409, 'request_inactive');
-            data.roles = await query('SELECT role_id FROM ptd_discord_roles WHERE organization_id = ? AND product = ?',
+            data.roles = await query('SELECT role_id FROM discord_roles WHERE organization_id = ? AND product = ?',
                 [org.id, record.product]);
             await log(query, id, 'staff', 'discord_checked', actor);
             return data;
@@ -209,7 +218,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             const { record } = await withRequest(query, id, appealId);
             await caseAccess(query, appealId, actor, 'staff');
             if (['withdrawn', 'invalidated'].includes(record.state)) return;
-            await query('UPDATE ptd_verifications SET state = ?, challenge = NULL, challenge_until = NULL WHERE id = ?',
+            await query('UPDATE verifications SET state = ?, challenge = NULL, challenge_until = NULL WHERE id = ?',
                 ['invalidated', id]);
             await log(query, id, 'staff', 'invalidated', actor);
         });
@@ -217,7 +226,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
 
     async function authenticate(query, hash, orgId) {
         const [key] = await query('SELECT k.organization_id, k.expires_at, k.last_used_at, o.slug, o.status ' +
-            'FROM ptd_store_credentials k JOIN ptd_organizations o ON o.id = k.organization_id WHERE k.digest = ?', [hash]);
+            'FROM store_credentials k JOIN organizations o ON o.id = k.organization_id WHERE k.digest = ?', [hash]);
         requireValue(key && key.expires_at > now() && key.status === 'active' && (!orgId || key.organization_id === orgId),
             'Invalid or expired store credential.', 401, 'invalid_credential');
         return key;
@@ -237,14 +246,14 @@ function verification(db, orgs, discord, settings, now = Date.now) {
         const actor = source === 'store' ? null : authorization.actor;
         return db.transaction(async query => {
             const org = source === 'manual' ? await orgs.bySlug(query, authorization.slug, true) :
-                (await query('SELECT * FROM ptd_organizations WHERE id = ? FOR UPDATE', [authorization.organizationId]))[0];
+                (await query('SELECT * FROM organizations WHERE id = ? FOR UPDATE', [authorization.organizationId]))[0];
             if (source === 'manual') {
                 requireValue(await orgs.representative(query, org, actor) && org.status === 'active' && org.manual_enabled,
                     'Only an authorized representative of an active organization can attest.', 403, 'forbidden');
             } else {
                 await authenticate(query, authorization.credentialHash, org.id);
             }
-            const [record] = await query('SELECT * FROM ptd_verifications WHERE challenge = ? AND organization_id = ? AND source = ? ' +
+            const [record] = await query('SELECT * FROM verifications WHERE challenge = ? AND organization_id = ? AND source = ? ' +
                 'AND product = ? AND challenge_until > ? AND delete_after > ? FOR UPDATE',
             [hash, org.id, source, product, now(), now()]);
             requireValue(record && validScope(record, org) && ['authorized', 'completed'].includes(record.state),
@@ -257,7 +266,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             requireValue(appeal?.status === 0 && state(record, org) === 'authorized',
                 'Verification code is no longer available.', 404, 'code_unavailable');
             const saved = await complete(query, record, outcome, source === 'store' ? 'store' : 'representative', actor);
-            if (source === 'store') await query('UPDATE ptd_store_credentials SET last_used_at = ? WHERE organization_id = ?', [now(), org.id]);
+            if (source === 'store') await query('UPDATE store_credentials SET last_used_at = ? WHERE organization_id = ?', [now(), org.id]);
             return { status: outcome, recordedAt: saved.verified_at, freshUntil: saved.fresh_until };
         });
     }
@@ -280,11 +289,11 @@ function verification(db, orgs, discord, settings, now = Date.now) {
 
     async function prune() {
         const time = now();
-        await db.query('DELETE FROM ptd_verifications WHERE delete_after <= ? OR NOT EXISTS ' +
-            '(SELECT 1 FROM appeals WHERE appeals.appealid = ptd_verifications.appeal_id) LIMIT 1000', [time]);
-        await db.query('UPDATE ptd_verifications SET challenge = NULL, challenge_until = NULL WHERE challenge_until <= ? LIMIT 1000', [time]);
-        await db.query('DELETE FROM ptd_program_limits WHERE window_start < ? LIMIT 1000', [time - 2 * HOUR]);
-        await db.query('DELETE FROM ptd_web_sessions WHERE expires_at <= ? LIMIT 1000', [time]);
+        await db.query('DELETE FROM verifications WHERE delete_after <= ? OR NOT EXISTS ' +
+            '(SELECT 1 FROM appeals WHERE appeals.appealid = verifications.appeal_id) LIMIT 1000', [time]);
+        await db.query('UPDATE verifications SET challenge = NULL, challenge_until = NULL WHERE challenge_until <= ? LIMIT 1000', [time]);
+        await db.query('DELETE FROM program_limits WHERE window_start < ? LIMIT 1000', [time - 2 * HOUR]);
+        await db.query('DELETE FROM web_sessions WHERE expires_at <= ? LIMIT 1000', [time]);
     }
 
     return { requests, create, customerAction, discordCheck, invalidate, storeHealth, submitStore, attest, prune };

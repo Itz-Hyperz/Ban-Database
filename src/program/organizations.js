@@ -23,7 +23,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     }
 
     async function bySlug(query, slug, lock = false) {
-        const [org] = await query('SELECT * FROM ptd_organizations WHERE slug = ?' +
+        const [org] = await query('SELECT * FROM organizations WHERE slug = ?' +
             (lock ? ' FOR UPDATE' : ''), [identifier(slug)]);
         requireValue(org, 'Organization not found.', 404, 'not_found');
         return org;
@@ -31,7 +31,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
 
     async function representative(query, org, actor) {
         return isDiscordId(actor) && (await query(
-            'SELECT 1 FROM ptd_representatives WHERE organization_id = ? AND user_id = ?', [org.id, actor]
+            'SELECT 1 FROM representatives WHERE organization_id = ? AND user_id = ?', [org.id, actor]
         )).length > 0;
     }
 
@@ -43,11 +43,11 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     async function audit(query, org, actor, action, detail, notify = true) {
         const time = now();
         const event = await query(
-            'INSERT INTO ptd_org_audit (organization_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+            'INSERT INTO org_audit (organization_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)',
             [org.id, actor, action, detail || null, time]
         );
         if (!notify) return;
-        const reps = await query('SELECT user_id FROM ptd_representatives WHERE organization_id = ?', [org.id]);
+        const reps = await query('SELECT user_id FROM representatives WHERE organization_id = ?', [org.id]);
         const deliveries = reps.map(({ user_id }) => [event.insertId, 'representative', user_id, time]);
         // One DM per recipient when an owner is also a representative.
         const recipients = new Set(reps.map(row => row.user_id));
@@ -60,7 +60,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             deliveries.push([event.insertId, 'owner_channel', settings.ownerChannel, time]);
         }
         if (deliveries.length) {
-            await query('INSERT INTO ptd_notifications (audit_id, audience, destination, updated_at) VALUES ?', [deliveries]);
+            await query('INSERT INTO notifications (audit_id, audience, destination, updated_at) VALUES ?', [deliveries]);
         }
     }
 
@@ -76,8 +76,8 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     }
 
     async function replaceReps(query, id, reps) {
-        await query('DELETE FROM ptd_representatives WHERE organization_id = ?', [id]);
-        await query('INSERT INTO ptd_representatives (organization_id, user_id) VALUES ?', [reps.map(rep => [id, rep])]);
+        await query('DELETE FROM representatives WHERE organization_id = ?', [id]);
+        await query('INSERT INTO representatives (organization_id, user_id) VALUES ?', [reps.map(rep => [id, rep])]);
     }
 
     async function unique(callback) {
@@ -101,7 +101,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         return unique(async query => {
             const time = now();
             const result = await query(
-                'INSERT INTO ptd_organizations (slug, name, tier, guild_id, website, description, logo, listed, created_at, updated_at) ' +
+                'INSERT INTO organizations (slug, name, tier, guild_id, website, description, logo, listed, created_at, updated_at) ' +
                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [slug, name, tier, guild, website, description, logo, listed, time, time]
             );
             await replaceReps(query, result.insertId, reps);
@@ -123,7 +123,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             requireValue(!guildChanged || input.confirm === true,
                 'Confirm the guild change to clear its customer-role mappings.');
             const current = reps && (await query(
-                'SELECT user_id FROM ptd_representatives WHERE organization_id = ? ORDER BY user_id', [org.id]
+                'SELECT user_id FROM representatives WHERE organization_id = ? ORDER BY user_id', [org.id]
             )).map(row => row.user_id);
             const repsChanged = reps && reps.join(',') !== current.join(',');
             const removedRep = repsChanged && current.some(id => !reps.includes(id));
@@ -131,12 +131,12 @@ function organizations(db, discord, settings, owners, now = Date.now) {
                 'Confirm representative removal to revoke their organization access.');
             if (!guildChanged && !repsChanged && name === org.name && website === org.website &&
                 description === org.description && logo === org.logo && listed === Boolean(org.listed)) return false;
-            if (guildChanged) await query('DELETE FROM ptd_discord_roles WHERE organization_id = ?', [org.id]);
+            if (guildChanged) await query('DELETE FROM discord_roles WHERE organization_id = ?', [org.id]);
             if (repsChanged) await replaceReps(query, org.id, reps);
-            await query('UPDATE ptd_organizations SET name = ?, website = ?, description = ?, logo = ?, listed = ?, guild_id = ?, ' +
+            await query('UPDATE organizations SET name = ?, website = ?, description = ?, logo = ?, listed = ?, guild_id = ?, ' +
                 'updated_at = ?, discord_version = discord_version + ?, access_version = access_version + ? WHERE id = ?',
             [name, website, description, logo, listed, guild, now(), Number(guildChanged), Number(Boolean(removedRep)), org.id]);
-            if (removedRep) await query('DELETE FROM ptd_store_credentials WHERE organization_id = ?', [org.id]);
+            if (removedRep) await query('DELETE FROM store_credentials WHERE organization_id = ?', [org.id]);
             await audit(query, org, actor, 'profile_updated',
                 [guildChanged && 'Discord guild changed', repsChanged && 'Representatives changed',
                     removedRep && 'Store credential revoked'].filter(Boolean).join('. '), Boolean(guildChanged || repsChanged));
@@ -156,15 +156,15 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             requireValue(next === 'active' || confirm === true, 'Confirm the change to revoke integration access.');
             const time = now();
             if (next === 'active') {
-                await query('UPDATE ptd_organizations SET status = ?, activated_at = ?, updated_at = ? WHERE id = ?',
+                await query('UPDATE organizations SET status = ?, activated_at = ?, updated_at = ? WHERE id = ?',
                     [next, time, time, org.id]);
             } else {
                 // Keep mappings for suspension. Removal releases the guild for future registration.
                 const fields = next === 'removed' ? 'removed_at = ?, guild_id = NULL' : 'suspended_at = ?';
-                await query('UPDATE ptd_organizations SET status = ?, ' + fields +
+                await query('UPDATE organizations SET status = ?, ' + fields +
                     ', access_version = access_version + 1, updated_at = ? WHERE id = ?', [next, time, time, org.id]);
-                await query('DELETE FROM ptd_store_credentials WHERE organization_id = ?', [org.id]);
-                if (next === 'removed') await query('DELETE FROM ptd_discord_roles WHERE organization_id = ?', [org.id]);
+                await query('DELETE FROM store_credentials WHERE organization_id = ?', [org.id]);
+                if (next === 'removed') await query('DELETE FROM discord_roles WHERE organization_id = ?', [org.id]);
             }
             const action = next === 'active' && org.activated_at ? 'reactivated' :
                 { active: 'activated', suspended: 'suspended', removed: 'removed' }[next];
@@ -181,7 +181,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             const org = await bySlug(query, slug, true);
             requireValue(org.status !== 'removed', 'This organization has been removed.', 409, 'organization_removed');
             if (org.tier === next) return false;
-            await query('UPDATE ptd_organizations SET tier = ?, updated_at = ? WHERE id = ?', [next, now(), org.id]);
+            await query('UPDATE organizations SET tier = ?, updated_at = ? WHERE id = ?', [next, now(), org.id]);
             await audit(query, org, actor, 'tier_changed', org.tier + ' to ' + next + (reason ? '. ' + reason : ''));
             return true;
         });
@@ -193,7 +193,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             const org = await bySlug(query, slug, true);
             requireValue(org.status !== 'removed', 'This organization has been removed.', 409, 'organization_removed');
             const [recent] = await query(
-                'SELECT 1 FROM ptd_org_audit WHERE organization_id = ? AND action IN (?) AND created_at > ? LIMIT 1',
+                'SELECT 1 FROM org_audit WHERE organization_id = ? AND action IN (?) AND created_at > ? LIMIT 1',
                 [org.id, onboardingActions, now() - 60000]
             );
             if (recent) return false;
@@ -230,9 +230,9 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         const page = pageNumber(filters.page);
         const rows = await db.query(
             'SELECT o.slug, o.name, o.tier, o.status, (r.organization_id IS NOT NULL) AS discord_configured, ' +
-            '(c.organization_id IS NOT NULL) AS store_configured FROM ptd_organizations o ' +
-            'LEFT JOIN (SELECT DISTINCT organization_id FROM ptd_discord_roles) r ON r.organization_id = o.id ' +
-            'LEFT JOIN ptd_store_credentials c ON c.organization_id = o.id AND c.expires_at > ? ' +
+            '(c.organization_id IS NOT NULL) AS store_configured FROM organizations o ' +
+            'LEFT JOIN (SELECT DISTINCT organization_id FROM discord_roles) r ON r.organization_id = o.id ' +
+            'LEFT JOIN store_credentials c ON c.organization_id = o.id AND c.expires_at > ? ' +
             (predicates.length ? 'WHERE ' + predicates.join(' AND ') + ' ' : '') +
             'ORDER BY o.name, o.slug LIMIT ? OFFSET ?', [now(), ...args, pageSize + 1, (page - 1) * pageSize]
         );
@@ -241,8 +241,8 @@ function organizations(db, discord, settings, owners, now = Date.now) {
 
     function integrations(query, id) {
         return Promise.all([
-            query('SELECT product, role_id FROM ptd_discord_roles WHERE organization_id = ? ORDER BY product, role_id', [id]),
-            query('SELECT created_at, expires_at, last_used_at FROM ptd_store_credentials WHERE organization_id = ?', [id])
+            query('SELECT product, role_id FROM discord_roles WHERE organization_id = ? ORDER BY product, role_id', [id]),
+            query('SELECT created_at, expires_at, last_used_at FROM store_credentials WHERE organization_id = ?', [id])
         ]).then(([roles, [store]]) => ({
             roles, store: store && { ...store, current: store.expires_at > now() }
         }));
@@ -258,12 +258,12 @@ function organizations(db, discord, settings, owners, now = Date.now) {
                 return { slug: org.slug, name: org.name, tier: org.tier, status: org.status, guild_id: org.guild_id,
                     manual_enabled: org.manual_enabled, ...details };
             }
-            const representatives = await query('SELECT user_id FROM ptd_representatives WHERE organization_id = ? ORDER BY user_id', [org.id]);
-            const changes = await query('SELECT action, actor_id, detail, created_at FROM ptd_org_audit ' +
+            const representatives = await query('SELECT user_id FROM representatives WHERE organization_id = ? ORDER BY user_id', [org.id]);
+            const changes = await query('SELECT action, actor_id, detail, created_at FROM org_audit ' +
                 'WHERE organization_id = ? ORDER BY id DESC LIMIT 12', [org.id]);
             const deliveries = await query(
                 'SELECT a.action, n.audience, n.destination, n.state, n.failure, n.updated_at ' +
-                'FROM ptd_notifications n JOIN ptd_org_audit a ON a.id = n.audit_id ' +
+                'FROM notifications n JOIN org_audit a ON a.id = n.audit_id ' +
                 'WHERE a.organization_id = ? ORDER BY n.id DESC LIMIT 24', [org.id]
             );
             return { ...org, ...details, representatives: representatives.map(row => row.user_id), changes, deliveries };
@@ -290,17 +290,17 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         return db.transaction(async query => {
             const org = await bySlug(query, slug, true);
             await guildSetup(query, org, actor, context);
-            const current = (await query('SELECT role_id FROM ptd_discord_roles WHERE organization_id = ? AND product = ? ORDER BY role_id',
+            const current = (await query('SELECT role_id FROM discord_roles WHERE organization_id = ? AND product = ? ORDER BY role_id',
                 [org.id, product])).map(row => row.role_id);
             if (ids.join(',') === current.join(',')) return false;
             requireValue(!current.some(id => !ids.includes(id)) || confirm === true, 'Confirm removal of the existing role mappings.');
-            const [{ scope_count }] = await query('SELECT COUNT(DISTINCT product) AS scope_count FROM ptd_discord_roles WHERE organization_id = ? AND product <> ?', [org.id, product]);
+            const [{ scope_count }] = await query('SELECT COUNT(DISTINCT product) AS scope_count FROM discord_roles WHERE organization_id = ? AND product <> ?', [org.id, product]);
             requireValue(!ids.length || scope_count < 20, 'An organization can map roles for up to 20 product scopes.');
-            await query('DELETE FROM ptd_discord_roles WHERE organization_id = ? AND product = ?', [org.id, product]);
+            await query('DELETE FROM discord_roles WHERE organization_id = ? AND product = ?', [org.id, product]);
             if (ids.length) {
-                await query('INSERT INTO ptd_discord_roles (organization_id, product, role_id) VALUES ?', [ids.map(id => [org.id, product, id])]);
+                await query('INSERT INTO discord_roles (organization_id, product, role_id) VALUES ?', [ids.map(id => [org.id, product, id])]);
             }
-            await query('UPDATE ptd_organizations SET discord_version = discord_version + 1, updated_at = ? WHERE id = ?', [now(), org.id]);
+            await query('UPDATE organizations SET discord_version = discord_version + 1, updated_at = ? WHERE id = ?', [now(), org.id]);
             await audit(query, org, actor, 'discord_roles_updated', product);
             return true;
         });
@@ -309,7 +309,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     async function testDiscord(actor, slug, context, product = 'general') {
         const org = await bySlug(db.query, slug);
         await guildSetup(db.query, org, actor, context);
-        const roles = await db.query('SELECT role_id FROM ptd_discord_roles WHERE organization_id = ? AND product = ?',
+        const roles = await db.query('SELECT role_id FROM discord_roles WHERE organization_id = ? AND product = ?',
             [org.id, identifier(product, 'product slug')]);
         return discord.health(org.guild_id, roles.map(row => row.role_id));
     }
@@ -320,19 +320,21 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             const org = await bySlug(query, slug, true);
             await configure(query, org, actor);
             requireValue(org.status === 'active', 'Only active organizations can manage store credentials.', 409, 'organization_inactive');
-            const [current] = await query('SELECT created_at FROM ptd_store_credentials WHERE organization_id = ?', [org.id]);
+            const [current] = await query('SELECT created_at FROM store_credentials WHERE organization_id = ?', [org.id]);
             if (action === 'revoke' && !current) return null;
             requireValue(action !== 'issue' || !current, 'Use rotation to replace the existing credential.', 409, 'credential_exists');
             requireValue(action !== 'rotate' || current, 'Issue a credential first.', 409, 'no_credential');
             requireValue(action === 'issue' || confirm === true, 'Confirm the change to revoke the existing store credential.');
-            await query('DELETE FROM ptd_store_credentials WHERE organization_id = ?', [org.id]);
+            await query('DELETE FROM store_credentials WHERE organization_id = ?', [org.id]);
             if (action === 'revoke') {
+                await query('UPDATE verifications SET challenge = NULL, challenge_until = NULL ' +
+                    'WHERE organization_id = ? AND source = ? AND challenge IS NOT NULL', [org.id, 'store']);
                 await audit(query, org, actor, 'store_credential_revoked');
                 return null;
             }
             const key = token('ptd_store_');
             const expiry = now() + 90 * DAY;
-            await query('INSERT INTO ptd_store_credentials (organization_id, digest, created_at, expires_at) VALUES (?, ?, ?, ?)',
+            await query('INSERT INTO store_credentials (organization_id, digest, created_at, expires_at) VALUES (?, ?, ?, ?)',
                 [org.id, tokenDigest(key, 'ptd_store_', 401), now(), expiry]);
             await audit(query, org, actor, action === 'issue' ? 'store_credential_issued' : 'store_credential_rotated');
             return { token: key, expiresAt: expiry };
@@ -348,7 +350,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
                 409, 'organization_inactive');
             if (enabled === Boolean(org.manual_enabled)) return false;
             requireValue(enabled || confirm === true, 'Confirm disabling representative verification.');
-            await query('UPDATE ptd_organizations SET manual_enabled = ?, manual_version = manual_version + 1, updated_at = ? WHERE id = ?',
+            await query('UPDATE organizations SET manual_enabled = ?, manual_version = manual_version + 1, updated_at = ? WHERE id = ?',
                 [enabled, now(), org.id]);
             await audit(query, org, actor, enabled ? 'manual_enabled' : 'manual_disabled');
             return true;
@@ -356,7 +358,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     }
 
     async function publicList() {
-        const rows = await db.query('SELECT name, tier, website, logo, description FROM ptd_organizations ' +
+        const rows = await db.query('SELECT name, tier, website, logo, description FROM organizations ' +
             'WHERE status = ? AND listed = TRUE ORDER BY name, slug', ['active']);
         return {
             partners: rows.filter(row => row.tier === 'partner'),

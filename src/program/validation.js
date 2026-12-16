@@ -32,13 +32,13 @@ function label(value, max, name, optional = false) {
 }
 
 function identifier(value, name = 'organization slug') {
-    requireValue(typeof value === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) &&
+    requireValue(typeof value === 'string' && value === value.trim() && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) &&
         value.length <= 48, 'Enter a valid ' + name + ' using lowercase letters, numbers, and hyphens.');
     return value;
 }
 
 function isDiscordId(value) {
-    return typeof value === 'string' && /^[1-9][0-9]{16,19}$/.test(value) &&
+    return typeof value === 'string' && value === value.trim() && /^[1-9][0-9]{16,19}$/.test(value) &&
         BigInt(value) <= 18446744073709551615n;
 }
 
@@ -85,7 +85,7 @@ function token(prefix) {
 }
 
 function tokenDigest(value, prefix, status = 400) {
-    requireValue(typeof value === 'string' && value.startsWith(prefix) &&
+    requireValue(typeof value === 'string' && value.length === prefix.length + 43 && value.startsWith(prefix) &&
         /^[A-Za-z0-9_-]{43}$/.test(value.slice(prefix.length)), 'Invalid ' +
         (status === 401 ? 'store credential.' : 'verification code.'), status,
         status === 401 ? 'invalid_credential' : 'invalid_code');

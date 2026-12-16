@@ -6,7 +6,6 @@ module.exports = async function(client, con, interaction) {
             if (interaction.isAutocomplete()) return await command.autocomplete(client, interaction);
             if (interaction.isCommand()) return await command.run(client, con, interaction);
         }
-        if (interaction.isAutocomplete()) return interaction.respond([]).catch(() => {});
         if(!interaction.guild) return interaction.reply({ content: "Commands can not be run VIA DMs." }).catch(e => {});
         let c = interaction.customId || interaction.commandName;
         await con.query(`SELECT * FROM guilds WHERE guildid='${interaction?.guild?.id}'`, async (err, row) => {

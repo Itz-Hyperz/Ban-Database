@@ -112,7 +112,7 @@ function website(app, client) {
         }
         if (req.method !== 'GET') return next(new ProgramError(401, 'login_required', 'Sign in with Discord and try again.'));
         req.session.loginRef = req.originalUrl;
-        return res.redirect('/auth/discord');
+        return res.redirect('/program/auth/discord');
     });
     router.use(express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 24, inflate: false }));
     router.use((req, res, next) => {

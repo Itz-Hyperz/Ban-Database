@@ -57,15 +57,15 @@ function notifications(db, orgs, discord, settings, owners, botId, now = Date.no
         running = true;
         try {
             // An expired lease has an unknown Discord outcome. Retrying it automatically could duplicate a DM.
-            await db.query('UPDATE ptd_notifications SET state = ?, failure = ?, updated_at = ? ' +
+            await db.query('UPDATE notifications SET state = ?, failure = ?, updated_at = ? ' +
                 'WHERE state = ? AND updated_at < ?', ['failed', 'delivery_unknown', now(), 'sending', now() - 120000]);
             const pending = await db.query(
                 'SELECT n.id, n.audience, n.destination, a.action, a.detail, o.id AS organization_id, o.slug, o.name, o.tier, o.guild_id, o.status ' +
-                'FROM ptd_notifications n JOIN ptd_org_audit a ON a.id = n.audit_id ' +
-                'JOIN ptd_organizations o ON o.id = a.organization_id WHERE n.state = ? ORDER BY n.id LIMIT 16', ['queued']
+                'FROM notifications n JOIN org_audit a ON a.id = n.audit_id ' +
+                'JOIN organizations o ON o.id = a.organization_id WHERE n.state = ? ORDER BY n.id LIMIT 16', ['queued']
             );
             await Promise.all(pending.map(async row => {
-                const claim = await db.query('UPDATE ptd_notifications SET state = ?, updated_at = ? WHERE id = ? AND state = ?',
+                const claim = await db.query('UPDATE notifications SET state = ?, updated_at = ? WHERE id = ? AND state = ?',
                     ['sending', now(), row.id, 'queued']);
                 if (!claim.affectedRows) return;
                 let status = 'sent';
@@ -91,7 +91,7 @@ function notifications(db, orgs, discord, settings, owners, botId, now = Date.no
                         PTD_TIMEOUT: 'delivery_unknown', PTD_PRIVATE_CHANNEL: 'invalid_private_channel'
                     })[error.code] || 'delivery_error';
                 }
-                await db.query('UPDATE ptd_notifications SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = ?',
+                await db.query('UPDATE notifications SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = ?',
                     [status, failure, now(), row.id, 'sending']);
             }));
         } finally {
