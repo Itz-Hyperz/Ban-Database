@@ -29,7 +29,7 @@ function messageFor(row, settings, botId) {
     }
     const lines = [
         'Welcome to the PTD ' + (row.tier === 'partner' ? 'Partner' : 'Affiliate') + ' Program, ' + name + '!',
-        'PTD uses customer-authorized verification to help staff evaluate ownership during appeals.',
+        'PTD uses customer-authorized verification to help staff evaluate ownership during report reviews.',
         'Your organization slug is **' + row.slug + '**.'
     ];
     if (row.guild_id) {

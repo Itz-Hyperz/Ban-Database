@@ -43,7 +43,6 @@ const other = {
     website: 'https://other.example', logo: ''
 };
 const approvedContext = { guildId: ids.guild, manageGuild: true };
-const appeal = 1;
 const owner = ids.owner;
 const definition = file => readFileSync(resolve(__dirname, '..', file), 'utf8');
 
@@ -159,6 +158,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     };
     const orgs = organizations(db, discord, settings, config.botOwners, now);
     const checks = verification(db, orgs, discord, settings, now);
+    const { insertId: seedReport } = await db.query(
+        'INSERT INTO reports (status, userid, reportedby, reason) VALUES (0, ?, ?, ?)',
+        [ids.customer, ids.reported, 'Synthetic ownership report']);
+    await checks.linkReport(seedReport);
     const outbox = notifications(db, orgs, discord, settings, config.botOwners, () => ids.bot, now);
     const app = express();
     app.use(programHttp({ config, program: { db, settings, orgs, checks } }));
@@ -186,9 +189,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         return { csrf, cookie: '__Host-ptd-program=' + encodeURIComponent('s:' + sid + '.' + signature) };
     }
     async function proof(source, product = 'general') {
-        const id = await checks.create(appeal, ids.staff, 'staff', profile.slug, product, source);
-        await checks.customerAction(appeal, ids.customer, id, 'consent');
-        return { id, ...(await checks.customerAction(appeal, ids.customer, id, 'code')) };
+        const id = await checks.create(seedReport, ids.staff, profile.slug, product, source);
+        await checks.customerAction(seedReport, ids.customer, id, 'consent');
+        return { id, ...(await checks.customerAction(seedReport, ids.customer, id, 'code')) };
     }
 
     await t.test('registration, access controls, notification recovery, public fields, and tier changes', async () => {
@@ -247,7 +250,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(deliveries.filter(row => row.recipient === ids.rep && row.message.includes('changed tier')).length, 2);
     });
 
-    await t.test('Discord setup, appeal ownership, consent, freshness and correction', async () => {
+    await t.test('Discord setup, report ownership, consent, freshness and correction', async () => {
         await assert.rejects(orgs.roles(ids.rep, profile.slug, { ...approvedContext, manageGuild: false }, 'general', ids.role), { code: 'wrong_guild' });
         await assert.rejects(orgs.roles(ids.rep, profile.slug, { ...approvedContext, guildId: ids.role }, 'general', ids.role), { code: 'wrong_guild' });
         await assert.rejects(orgs.roles(ids.otherRep, profile.slug, approvedContext, 'general', ids.role), { code: 'forbidden' });
@@ -257,36 +260,36 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await assert.rejects(orgs.roles(ids.rep, profile.slug, approvedContext, 'general', ''), { code: 'invalid_input' });
         assert.equal((await orgs.testDiscord(ids.rep, profile.slug, approvedContext)).ok, true);
         assert.equal((await orgs.list(owner, { integration: 'discord' })).rows.length, 1);
-        await assert.rejects(checks.requests(appeal, ids.stranger, 'customer'), { code: 'not_found' });
-        await assert.rejects(checks.requests(appeal, ids.rep, 'staff'), { code: 'forbidden' });
-        const id = await checks.create(appeal, ids.customer, 'customer', profile.slug, 'general', 'discord');
-        assert.equal(await checks.create(appeal, ids.staff, 'staff', profile.slug, 'general', 'discord'), id);
-        await assert.rejects(checks.discordCheck(appeal, ids.staff, id), { code: 'request_inactive' });
-        await assert.rejects(checks.customerAction(appeal, ids.stranger, id, 'consent'), { code: 'not_found' });
-        await checks.customerAction(appeal, ids.customer, id, 'consent');
-        assert.equal((await checks.discordCheck(appeal, ids.staff, id)).status, 'verified');
-        await assert.rejects(checks.invalidate(appeal, ids.staff, id, false), { code: 'invalid_input' });
-        await checks.invalidate(appeal, ids.staff, id, true);
-        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows[0].status, 'revoked');
+        await assert.rejects(checks.requests(seedReport, ids.stranger, 'customer'), { code: 'not_found' });
+        await assert.rejects(checks.requests(seedReport, ids.rep, 'staff'), { code: 'forbidden' });
+        const id = await checks.create(seedReport, ids.staff, profile.slug, 'general', 'discord');
+        assert.equal(await checks.create(seedReport, ids.staff, profile.slug, 'general', 'discord'), id);
+        await assert.rejects(checks.discordCheck(seedReport, ids.staff, id), { code: 'request_inactive' });
+        await assert.rejects(checks.customerAction(seedReport, ids.stranger, id, 'consent'), { code: 'not_found' });
+        await checks.customerAction(seedReport, ids.customer, id, 'consent');
+        assert.equal((await checks.discordCheck(seedReport, ids.staff, id)).status, 'verified');
+        await assert.rejects(checks.invalidate(seedReport, ids.staff, id, false), { code: 'invalid_input' });
+        await checks.invalidate(seedReport, ids.staff, id, true);
+        assert.equal((await checks.requests(seedReport, ids.customer, 'customer')).rows[0].status, 'revoked');
         time += 1;
-        const race = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'example-editor', 'discord');
-        await checks.customerAction(appeal, ids.customer, race, 'consent');
-        beforeDiscordResult = async () => checks.customerAction(appeal, ids.customer, race, 'withdraw');
-        await assert.rejects(checks.discordCheck(appeal, ids.staff, race), { code: 'request_inactive' });
+        const race = await checks.create(seedReport, ids.staff, profile.slug, 'example-editor', 'discord');
+        await checks.customerAction(seedReport, ids.customer, race, 'consent');
+        beforeDiscordResult = async () => checks.customerAction(seedReport, ids.customer, race, 'withdraw');
+        await assert.rejects(checks.discordCheck(seedReport, ids.staff, race), { code: 'request_inactive' });
         beforeDiscordResult = async () => {};
         time += 1;
-        const missing = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'general', 'discord');
-        await checks.customerAction(appeal, ids.customer, missing, 'consent');
+        const missing = await checks.create(seedReport, ids.staff, profile.slug, 'general', 'discord');
+        await checks.customerAction(seedReport, ids.customer, missing, 'consent');
         verifyResult = 'not_confirmed';
-        assert.equal((await checks.discordCheck(appeal, ids.staff, missing)).status, 'not_confirmed');
+        assert.equal((await checks.discordCheck(seedReport, ids.staff, missing)).status, 'not_confirmed');
         time += 1;
-        const unavailable = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'example-editor', 'discord');
-        await checks.customerAction(appeal, ids.customer, unavailable, 'consent');
+        const unavailable = await checks.create(seedReport, ids.staff, profile.slug, 'example-editor', 'discord');
+        await checks.customerAction(seedReport, ids.customer, unavailable, 'consent');
         verifyResult = 'unavailable';
-        assert.equal((await checks.discordCheck(appeal, ids.staff, unavailable)).status, 'unavailable');
+        assert.equal((await checks.discordCheck(seedReport, ids.staff, unavailable)).status, 'unavailable');
         time += DAY + 1;
-        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows.find(row => row.id === missing).status, 'expired');
-        const [legacyAppeal] = await db.query('SELECT status FROM appeals WHERE appealid = ?', [appeal]);
+        assert.equal((await checks.requests(seedReport, ids.customer, 'customer')).rows.find(row => row.id === missing).status, 'expired');
+        const [legacyAppeal] = await db.query('SELECT status FROM appeals WHERE appealid = 1');
         const [legacyBan] = await db.query('SELECT active FROM bannedusers WHERE userid = ?', [ids.customer]);
         assert.equal(legacyAppeal.status, 0);
         assert.equal(legacyBan.active, 1);
@@ -321,8 +324,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.match(await (await request('/program/admin/' + profile.slug, { headers: { Cookie: admin.cookie } })).text(), /Recent notification deliveries/);
         assert.equal((await request('/program/integration/' + other.slug, { headers: { Cookie: rep.cookie } })).status, 403);
         assert.equal((await request('/program/integration/' + profile.slug, { headers: { Cookie: rep.cookie } })).status, 200);
-        assert.equal((await request('/program/review/' + appeal, { headers: { Cookie: nonAdmin.cookie } })).status, 200);
-        assert.equal((await request('/program/appeals/' + appeal, { headers: { Cookie: customer.cookie } })).status, 200);
+        assert.equal((await request('/program/report-review/' + seedReport, { headers: { Cookie: nonAdmin.cookie } })).status, 200);
+        assert.equal((await request('/program/report-requests/' + seedReport, { headers: { Cookie: customer.cookie } })).status, 200);
+        assert.equal((await request('/program/review/1', { headers: { Cookie: nonAdmin.cookie } })).status, 404);
+        assert.equal((await request('/program/appeals/1', { headers: { Cookie: customer.cookie } })).status, 404);
         const unsafe = await request('/program/integration/' + profile.slug, {
             method: 'POST', headers: { Cookie: rep.cookie, Origin: 'https://other.example' },
             body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
@@ -349,7 +354,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const id = (await addReport()).insertId;
         const unrelated = (await addReport()).insertId;
         const unsubmitted = (await addReport()).insertId;
-        const scope = { kind: 'report', id };
+        const scope = id;
         await checks.linkReport(id);
         await checks.linkReport(unrelated);
         assert.equal((await checks.reportOrganizations(id, ids.staff, 'example'))[0].slug, profile.slug);
@@ -365,9 +370,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true)).delivery, 'already_requested');
         assert.equal(deliveries.filter(row => row.audience === 'customer' && row.recipient === ids.reported).length, 1);
         assert.equal(discordLookups.length, beforeConsent);
-        await assert.rejects(checks.create(scope, ids.reported, 'customer', profile.slug, 'general', 'discord'), { code: 'forbidden' });
+        await assert.rejects(checks.create(scope, ids.reported, profile.slug, 'general', 'discord'), { code: 'forbidden' });
         await assert.rejects(checks.customerAction(scope, ids.stranger, offered.id, 'consent'), { code: 'not_found' });
-        await assert.rejects(checks.customerAction({ kind: 'report', id: unrelated }, ids.reported, offered.id, 'consent'), { code: 'not_found' });
+        await assert.rejects(checks.customerAction(unrelated, ids.reported, offered.id, 'consent'), { code: 'not_found' });
         await checks.customerAction(scope, ids.reported, offered.id, 'consent');
         verifyResult = 'unavailable';
         assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general')).status, 'unavailable');
@@ -449,20 +454,20 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal((await storeResult(key, { code: expiring.code, product: 'expiring-code', status: 'verified' })).status, 404);
         const failed = await proof('store', 'non-stocked');
         assert.equal((await storeResult(key, { code: failed.code, product: 'non-stocked', status: 'unavailable' })).status, 200);
-        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows.find(row => row.id === failed.id).status, 'unavailable');
-        const retry = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'non-stocked', 'store');
+        assert.equal((await checks.requests(seedReport, ids.customer, 'customer')).rows.find(row => row.id === failed.id).status, 'unavailable');
+        const retry = await checks.create(seedReport, ids.staff, profile.slug, 'non-stocked', 'store');
         assert.notEqual(retry, failed.id);
-        assert.equal(await checks.create(appeal, ids.customer, 'customer', profile.slug, 'non-stocked', 'store'), retry);
+        assert.equal(await checks.create(seedReport, ids.staff, profile.slug, 'non-stocked', 'store'), retry);
         const manual = await proof('manual');
         await assert.rejects(checks.attest(ids.otherRep, profile.slug, manual.code, 'general', 'verified'), { code: 'forbidden' });
         assert.equal((await checks.attest(ids.rep, profile.slug, manual.code, 'general', 'verified')).status, 'verified');
-        await checks.customerAction(appeal, ids.customer, manual.id, 'withdraw');
+        await checks.customerAction(seedReport, ids.customer, manual.id, 'withdraw');
         const [withdrawn] = await db.query('SELECT outcome, challenge FROM verifications WHERE id = ?', [manual.id]);
         assert.deepEqual({ ...withdrawn }, { outcome: null, challenge: null });
         const outstanding = await proof('manual', 'example-editor');
         await assert.rejects(orgs.manualPolicy(ids.rep, profile.slug, false, false), { code: 'invalid_input' });
         await orgs.manualPolicy(ids.rep, profile.slug, false, true);
-        await assert.rejects(checks.create(appeal, ids.staff, 'staff', profile.slug, 'general', 'manual'), { code: 'integration_disabled' });
+        await assert.rejects(checks.create(seedReport, ids.staff, profile.slug, 'general', 'manual'), { code: 'integration_disabled' });
         await orgs.manualPolicy(ids.rep, profile.slug, true, true);
         await assert.rejects(checks.attest(ids.rep, profile.slug, outstanding.code, 'example-editor', 'verified'), { code: 'code_unavailable' });
         await assert.rejects(orgs.credential(ids.rep, profile.slug, 'revoke', false), { code: 'invalid_input' });
@@ -472,7 +477,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await assert.rejects(orgs.status(owner, profile.slug, 'suspended', false), { code: 'invalid_input' });
         await orgs.status(owner, profile.slug, 'suspended', true);
         assert.equal((await get('/api/v1/store/health', next)).status, 401);
-        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows.find(row => row.id === id).status, 'expired');
+        assert.equal((await checks.requests(seedReport, ids.customer, 'customer')).rows.find(row => row.id === id).status, 'expired');
         assert.equal((await orgs.publicList()).affiliates.length, 0);
         await orgs.status(owner, profile.slug, 'active');
         assert.equal((await orgs.publicList()).affiliates.length, 1);
@@ -482,7 +487,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const outstandingStore = await proof('store', 'revocation-check');
         await orgs.credential(ids.rep, profile.slug, 'revoke', true);
         assert.equal((await get('/api/v1/store/health', revoke)).status, 401);
-        await assert.rejects(checks.customerAction(appeal, ids.customer, outstandingStore.id, 'code'), { code: 'integration_disabled' });
+        await assert.rejects(checks.customerAction(seedReport, ids.customer, outstandingStore.id, 'code'), { code: 'integration_disabled' });
         const replacement = (await orgs.credential(ids.rep, profile.slug, 'issue')).token;
         assert.equal((await storeResult(replacement, { code: outstandingStore.code, product: 'revocation-check', status: 'verified' })).status, 404);
         const orgId = (await orgs.inspect(owner, profile.slug, true)).id;

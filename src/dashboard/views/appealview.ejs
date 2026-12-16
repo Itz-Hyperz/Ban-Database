@@ -33,9 +33,6 @@
             <br>
             <h1 class="worksans" style="font-weight: 700;">Appeal #<code><%= appeal.appealid %></code></h1>
             <p>Detailed information for this appeal. (Status: <%= convert(appeal.status) %>)</p>
-            <% if (typeof programEnabled !== 'undefined' && programEnabled) { %>
-                <a class="btn btn-outline-primary btn-sm" href="/program/appeals/<%= appeal.appealid %>">Request or manage ownership verification</a>
-            <% } %>
             <a class="btn btn-outline-primary btn-sm" href="/appeals">← Back to My Appeals</a>
             <div class="modded-hr">
                 <hr>

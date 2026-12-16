@@ -1,7 +1,7 @@
-<%- include('_top', { title: kind === 'report' ? 'Report verification review' : 'Appeal verification review' }) %>
+<%- include('_top', { title: 'Report verification review' }) %>
 <form method="get" class="program-inline">
-    <label><%= kind === 'report' ? 'Report' : 'Appeal' %> ID
-        <input name="<%= kind %>" inputmode="numeric" pattern="[1-9][0-9]{0,9}" required>
+    <label>Report ID
+        <input name="report" inputmode="numeric" pattern="[1-9][0-9]{0,9}" required>
     </label>
     <button>Open review</button>
 </form>

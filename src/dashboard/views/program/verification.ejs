@@ -1,10 +1,6 @@
-<%- include('_top', { title: 'Verification for ' + appeal.kind + ' #' + appeal.id }) %>
-<% const report = appeal.kind === 'report'; const reviewingReport = report && audience === 'staff'; %>
-<% if (audience === 'staff') { %>
-    <p><a href="<%= report ? '/program/report-review' : '/program/review' %>">Find a<%= report ? ' report' : 'n appeal' %></a></p>
-<% } else if (!report) { %>
-    <p><a href="/appeals/<%= appeal.id %>">Back to my appeal</a></p>
-<% } %>
+<%- include('_top', { title: 'Verification for report #' + report.id }) %>
+<% const reviewingReport = audience === 'staff'; %>
+<% if (reviewingReport) { %><p><a href="/program/report-review">Find a report</a></p><% } %>
 <p class="program-intro">Ownership evidence supports human review. A Discord role is a membership signal. A store entitlement result comes from the store integration. A missing role, unconfirmed result, or provider failure carries no automatic consequence.</p>
 <% if (reviewingReport) { %>
     <p><a href="<%= path %>?affiliations=1#affiliations">Authorized customer affiliations</a></p>
@@ -22,21 +18,19 @@
         </p>
     </section>
 <% } %>
-<% if (appeal.open && (!report || reviewingReport)) { %>
+<% if (report.open && reviewingReport) { %>
     <section class="program-section" id="check-customer">
-        <h2><%= reviewingReport ? 'Check customer status' : 'Request customer verification' %></h2>
+        <h2>Check customer status</h2>
         <form method="post" action="<%= path %>" class="program-inline">
             <%- include('_csrf') %>
             <label>Organization slug <input name="slug" maxlength="48" required></label>
             <label>Product slug <input name="product" maxlength="48" value="general" required></label>
             <label>Source <select name="source">
-                <% if (reviewingReport) { %><option value="">Use existing or configured source</option><% } %>
+                <option value="">Use existing or configured source</option>
                 <% for (const source of sources) { %><option value="<%= source %>"><%= sourceNames[source] %></option><% } %>
             </select></label>
-            <% if (reviewingReport) { %>
-                <label class="program-check"><input type="checkbox" name="notify" value="yes"> Send a private authorization link if needed</label>
-            <% } %>
-            <button name="action" value="<%= reviewingReport ? 'check-scope' : 'create' %>"><%= reviewingReport ? 'Check customer status' : 'Create request' %></button>
+            <label class="program-check"><input type="checkbox" name="notify" value="yes"> Send a private authorization link if needed</label>
+            <button name="action" value="check-scope">Check customer status</button>
         </form>
     </section>
 <% } %>
@@ -61,13 +55,13 @@
                 <form method="post" class="program-inline">
                     <%- include('_csrf') %>
                     <input type="hidden" name="id" value="<%= row.id %>">
-                    <% if (appeal.open && row.status === 'awaiting_consent') { %>
+                    <% if (report.open && row.status === 'awaiting_consent') { %>
                         <p><%= row.source === 'discord' ?
                             'Allow PTD to check your Discord membership and mapped roles in this organization’s approved server for this product.' :
                             'Allow the named organization to submit an ownership result for this case and product using a code you choose to share.' %></p>
                         <button name="action" value="consent">Authorize verification</button>
                     <% } %>
-                    <% if (appeal.open && row.status === 'authorized' && row.source !== 'discord') { %>
+                    <% if (report.open && row.status === 'authorized' && row.source !== 'discord') { %>
                         <button name="action" value="code">Generate a one-use code</button>
                     <% } %>
                     <button name="action" value="withdraw">Withdraw and clear evidence</button>
@@ -76,7 +70,7 @@
                 <form method="post" class="program-inline">
                     <%- include('_csrf') %>
                     <input type="hidden" name="id" value="<%= row.id %>">
-                    <% if (appeal.open && row.status === 'authorized' && row.source === 'discord') { %>
+                    <% if (report.open && row.status === 'authorized' && row.source === 'discord') { %>
                         <button name="action" value="check">Check Discord role</button>
                     <% } %>
                     <label class="program-check"><input type="checkbox" name="confirm" value="yes"> Confirm correction by invalidating this request</label>

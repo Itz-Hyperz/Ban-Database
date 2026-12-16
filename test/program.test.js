@@ -2,7 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const discord = require('discord.js');
 const { Collection, ApplicationCommand } = discord;
+const express = require('express');
 const { readSettings } = require('../src/program');
+const mountProgram = require('../src/program/mount');
 const discordAdapter = require('../src/program/discord');
 const { httpsUrl, logoUrl, token, tokenDigest, idList, identifier, isDiscordId } = require('../src/program/validation');
 
@@ -34,6 +36,27 @@ test('program settings and identity validation', () => {
     assert.equal(tokenDigest(proof, 'ptd_proof_').length, 32);
     assert.throws(() => tokenDigest(proof + '\n', 'ptd_proof_'));
     assert.throws(() => tokenDigest(proof, 'ptd_store_', 401), { code: 'invalid_credential' });
+});
+
+test('program startup cannot block or take over an existing route', async t => {
+    const app = express();
+    let rejectSetup;
+    const setup = new Promise((resolve, reject) => { rejectSetup = reject; });
+    const startup = mountProgram({}, app, () => setup);
+    app.get('/existing', (req, res) => res.send('Existing service'));
+    const server = await new Promise(resolve => {
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    t.after(async () => {
+        server.closeAllConnections?.();
+        await new Promise(resolve => server.close(resolve));
+    });
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    assert.equal(await (await fetch(origin + '/existing')).text(), 'Existing service');
+    rejectSetup(new Error('Fixture startup failure'));
+    await startup;
+    assert.equal(await (await fetch(origin + '/existing')).text(), 'Existing service');
+    assert.equal(app.locals.programEnabled, undefined);
 });
 
 test('program slash schemas serialize through Discord.js 13', () => {

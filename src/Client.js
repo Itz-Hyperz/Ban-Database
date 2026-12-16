@@ -69,8 +69,7 @@ const init = async function() {
         console.log(chalk.bold(chalk.blueBright(str)));
     });
     try {
-        const enableProgram = process.env.PTD_PROGRAM_ENABLED === '1';
-        if (!enableProgram) client.login(client.config.token).catch(function(e) { console.log(e) });
+        client.login(client.config.token).catch(function(e) { console.log(e) });
         if (useSQL) {
             try {
                 const stuff = client.config.database
@@ -96,8 +95,8 @@ const init = async function() {
         }
 
         const app = express()
-        const programPool = enableProgram ? await require('./program').start(client, app) : null;
-        if (!programPool) app.listen(client.config.port)
+        if (process.env.PTD_PROGRAM_ENABLED === '1') require('./program/mount')(client, app);
+        app.listen(client.config.port)
 
         // Ready File Handling Slash Commands
 
@@ -109,15 +108,6 @@ const init = async function() {
             client.on(name, event.bind(null, client, con));
             delete require.cache[require.resolve(`./events/${e}`)];
         });
-        if (programPool) {
-            try {
-                await client.login(client.config.token);
-                app.listen(client.config.port);
-            } catch (error) {
-                programPool.end();
-                throw error;
-            }
-        }
 
         setTimeout(async function() {
             let currver = require('../package.json').version

@@ -1,7 +1,7 @@
 const express = require('express');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { ProgramError, requireValue, isDiscordId, choice, tiers, statuses, sources } = require('./validation');
-const { reportRef, sourceNames, explanations } = require('./report-verification');
+const { sourceNames, explanations } = require('./report-verification');
 
 const schema = (value, keys) => {
     requireValue(value && !Array.isArray(value) && Object.keys(value).length === keys.length &&
@@ -195,49 +195,37 @@ function website(app, client) {
             details: 'Save this credential in your integration’s secret manager. PTD cannot show it again.',
             expiresAt: credential.expiresAt, back: '/program/integration/' + slug });
     }));
-    router.get('/review', wrap(async (req, res, actor) => {
-        requireValue(await orgs.staff(actor), 'Only PTD moderation staff can access review requests.', 403, 'forbidden');
-        if (req.query.appeal === undefined) return res.render('program/review', { kind: 'appeal' });
-        requireValue(typeof req.query.appeal === 'string' && /^[1-9][0-9]{0,9}$/.test(req.query.appeal), 'Enter a valid appeal ID.');
-        return res.redirect('/program/review/' + req.query.appeal);
-    }));
     router.get('/report-review', wrap(async (req, res, actor) => {
-        requireValue(await orgs.staff(actor, undefined, false), 'Only PTD moderation staff can access report reviews.', 403, 'forbidden');
-        if (req.query.report === undefined) return res.render('program/review', { kind: 'report' });
+        requireValue(await orgs.staff(actor), 'Only PTD moderation staff can access report reviews.', 403, 'forbidden');
+        if (req.query.report === undefined) return res.render('program/review');
         requireValue(typeof req.query.report === 'string' && /^[1-9][0-9]{0,9}$/.test(req.query.report),
             'Enter a valid report ID.');
         return res.redirect('/program/report-review/' + req.query.report);
     }));
 
-    for (const [path, audience, report] of [
-        ['/appeals/:caseId', 'customer', false], ['/review/:caseId', 'staff', false],
-        ['/report-requests/:caseId', 'customer', true], ['/report-review/:caseId', 'staff', true]
-    ]) {
-        const scope = req => report ? reportRef(req.params.caseId) : req.params.caseId;
+    for (const [path, audience] of [['/report-requests/:reportId', 'customer'], ['/report-review/:reportId', 'staff']]) {
         const renderCase = async (req, res, actor, checkResult = null) => {
-            const data = await checks.requests(scope(req), actor, audience, req.query.page);
-            const affiliations = report && audience === 'staff' && req.query.affiliations === '1'
-                ? await checks.reportAffiliations(req.params.caseId, actor, req.query.affiliationPage) : null;
+            const data = await checks.requests(req.params.reportId, actor, audience, req.query.page);
+            const affiliations = audience === 'staff' && req.query.affiliations === '1'
+                ? await checks.reportAffiliations(req.params.reportId, actor, req.query.affiliationPage) : null;
             return res.render('program/verification', { ...data, audience, sources, sourceNames, explanations,
                 path: req.baseUrl + req.path, affiliations, checkResult });
         };
         router.get(path, wrap(renderCase));
         router.post(path, wrap(async (req, res, actor) => {
-            const review = scope(req);
+            const { reportId } = req.params;
             const { action, slug, product, source, id } = req.body;
-            if (report && audience === 'staff' && action === 'check-scope') {
-                const result = await checks.reportCheck(req.params.caseId, actor, slug, product || 'general', source || undefined,
-                    req.body.notify === 'yes');
-                return renderCase(req, res, actor, result);
-            }
-            if (!report && action === 'create') {
-                await checks.create(review, actor, audience, slug, product, source);
-            } else if (audience === 'staff') {
+            if (audience === 'staff') {
+                if (action === 'check-scope') {
+                    const result = await checks.reportCheck(reportId, actor, slug, product || 'general', source || undefined,
+                        req.body.notify === 'yes');
+                    return renderCase(req, res, actor, result);
+                }
                 choice(action, ['check', 'invalidate'], 'staff verification action');
-                if (action === 'check') await checks.discordCheck(review, actor, id);
-                else await checks.invalidate(review, actor, id, req.body.confirm === 'yes');
+                if (action === 'check') await checks.discordCheck(reportId, actor, id);
+                else await checks.invalidate(reportId, actor, id, req.body.confirm === 'yes');
             } else {
-                const data = await checks.customerAction(review, actor, id, action);
+                const data = await checks.customerAction(reportId, actor, id, action);
                 if (data) {
                     const destination = data.source === 'store' ? 'the organization’s official store in your signed-in session' :
                         'an authorized representative through the organization’s official support channel';

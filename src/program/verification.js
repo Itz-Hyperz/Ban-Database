@@ -10,19 +10,11 @@ const CREDENTIAL_PREFIX = 'ptd_store_';
 const outcomes = ['verified', 'not_confirmed', 'unavailable'];
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function caseId(value) {
+function parseReportId(value) {
     const id = Number(value);
     requireValue((Number.isInteger(value) || typeof value === 'string' && value === String(id)) &&
-        Number.isInteger(id) && id > 0 && id <= 2147483647, 'Enter a valid case ID.');
+        Number.isInteger(id) && id > 0 && id <= 2147483647, 'Enter a valid report ID.');
     return id;
-}
-
-function caseScope(value) {
-    if (value && typeof value === 'object') {
-        requireValue(value.kind === 'report', 'Choose a valid case type.');
-        return { id: caseId(value.id), column: 'report_id', kind: 'report' };
-    }
-    return { id: caseId(value), column: 'appeal_id', kind: 'appeal' };
 }
 
 function verification(db, orgs, discord, settings, now = Date.now) {
@@ -44,25 +36,23 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             [id, actor, actor === 'customer' ? null : actorId, action, now()]);
     }
 
-    async function findCase(query, scope, lock = false) {
-        const [record] = await query((scope.kind === 'report'
-            ? 'SELECT r.userid, r.status, c.subject_id FROM reports r JOIN report_verification_cases c ' +
-                'ON c.report_id = r.reportid WHERE r.reportid = ?'
-            : 'SELECT userid, status FROM appeals WHERE appealid = ?') + (lock ? ' LOCK IN SHARE MODE' : ''), [scope.id]);
-        if (!record || scope.kind === 'report' && (!isDiscordId(record.userid) || record.userid !== record.subject_id)) return;
-        return { ...scope, ...record };
+    async function findReport(query, reportId, lock = false) {
+        const [record] = await query('SELECT r.userid, r.status, c.subject_id FROM reports r JOIN report_verification_cases c ' +
+            'ON c.report_id = r.reportid WHERE r.reportid = ?' + (lock ? ' LOCK IN SHARE MODE' : ''), [reportId]);
+        if (!record || !isDiscordId(record.userid) || record.userid !== record.subject_id) return;
+        return { id: reportId, ...record };
     }
 
-    async function caseAccess(query, caseRef, actor, audience, lock = false) {
+    async function reportAccess(query, reportId, actor, audience, lock = false) {
         requireValue(isDiscordId(actor), 'Sign in with an authorized Discord account.', 401, 'login_required');
-        const scope = caseScope(caseRef);
+        const id = parseReportId(reportId);
         if (audience === 'staff') {
-            requireValue(await orgs.staff(actor, query, scope.kind === 'appeal'),
+            requireValue(await orgs.staff(actor, query),
                 'Only PTD moderation staff can access review requests.', 403, 'forbidden');
         }
-        const record = await findCase(query, scope, lock);
-        requireValue(record && (audience === 'staff' || record.userid === actor), 'Case is unavailable.', 404, 'not_found');
-        requireValue(scope.kind !== 'report' || audience !== 'staff' || record.status === 0,
+        const record = await findReport(query, id, lock);
+        requireValue(record && (audience === 'staff' || record.userid === actor), 'Report is unavailable.', 404, 'not_found');
+        requireValue(audience !== 'staff' || record.status === 0,
             'Staff verification requires an open report.', 409, 'report_closed');
         return record;
     }
@@ -89,22 +79,22 @@ function verification(db, orgs, discord, settings, now = Date.now) {
         };
     }
 
-    async function requests(caseRef, actor, audience, pageValue) {
+    async function requests(reportId, actor, audience, pageValue) {
         choice(audience, ['staff', 'customer'], 'audience');
         const page = pageNumber(pageValue);
-        await caseAccess(db.query, caseRef, actor, audience);
+        await reportAccess(db.query, reportId, actor, audience);
         await limit('view:' + digest(actor).toString('hex'), 180);
         return db.transaction(async query => {
-            const review = await caseAccess(query, caseRef, actor, audience);
+            const review = await reportAccess(query, reportId, actor, audience);
             const records = await query('SELECT v.*, o.slug, o.name, o.tier, o.status AS organization_status, ' +
                 'o.access_version AS current_access, o.discord_version AS current_discord, ' +
                 'o.manual_enabled, o.manual_version AS current_manual ' +
                 'FROM verifications v JOIN organizations o ON o.id = v.organization_id ' +
-                'WHERE v.' + review.column + ' = ? AND v.delete_after > ? ORDER BY v.created_at DESC, v.id LIMIT 21 OFFSET ?',
+                'WHERE v.report_id = ? AND v.delete_after > ? ORDER BY v.created_at DESC, v.id LIMIT 21 OFFSET ?',
             [review.id, now(), (page - 1) * 20]);
             for (const record of records.slice(0, 20)) await log(query, record.id, audience, 'viewed', actor);
             return {
-                appeal: { id: review.id, kind: review.kind, open: review.status === 0 },
+                report: { id: review.id, open: review.status === 0 },
                 rows: records.slice(0, 20).map(record => view(record, {
                     slug: record.slug, name: record.name, tier: record.tier, status: record.organization_status,
                     access_version: record.current_access, discord_version: record.current_discord,
@@ -115,22 +105,20 @@ function verification(db, orgs, discord, settings, now = Date.now) {
         });
     }
 
-    async function create(caseRef, actor, audience, slug, product, source) {
-        choice(audience, ['staff', 'customer'], 'audience');
+    async function create(reportId, actor, slug, product, source) {
         product = identifier(product || 'general', 'product slug');
         choice(source, sources, 'verification source');
-        const review = await caseAccess(db.query, caseRef, actor, audience);
-        requireValue(review.kind !== 'report' || audience === 'staff', 'Report requests must be opened by PTD staff.', 403, 'forbidden');
+        const review = await reportAccess(db.query, reportId, actor, 'staff');
         await limit('create:' + digest(review.userid).toString('hex'), 12);
         return db.transaction(async query => {
             const org = await orgs.bySlug(query, slug, true);
-            const current = await caseAccess(query, caseRef, actor, audience, true);
-            requireValue(current.userid === review.userid && current.status === 0, 'Verification requests require an open case.', 409, 'appeal_closed');
+            const current = await reportAccess(query, reportId, actor, 'staff', true);
+            requireValue(current.userid === review.userid, 'The report subject changed.', 409, 'request_inactive');
             requireValue(org.status === 'active', 'This organization is unavailable for verification.', 409, 'organization_inactive');
             requireValue(source !== 'manual' || org.manual_enabled, 'Representative verification is disabled for this organization.',
                 409, 'integration_disabled');
             const time = now();
-            const [existing] = await query('SELECT id FROM verifications WHERE ' + review.column + ' = ? AND organization_id = ? ' +
+            const [existing] = await query('SELECT id FROM verifications WHERE report_id = ? AND organization_id = ? ' +
                 'AND product = ? AND source = ? AND delete_after > ? AND access_version = ? ' +
                 'AND (source <> ? OR discord_version = ?) AND (source <> ? OR manual_version = ?) ' +
                 'AND ((state = ? AND created_at > ?) OR (state = ? AND consent_at > ?) OR ' +
@@ -140,11 +128,11 @@ function verification(db, orgs, discord, settings, now = Date.now) {
                 'completed', 'unavailable', time]);
             if (existing) return existing.id;
             const id = randomUUID();
-            await query('INSERT INTO verifications (id, ' + review.column + ', organization_id, product, source, state, ' +
+            await query('INSERT INTO verifications (id, report_id, organization_id, product, source, state, ' +
                 'access_version, discord_version, manual_version, created_at, delete_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [id, review.id, org.id, product, source, 'awaiting_consent',
                 org.access_version, org.discord_version, org.manual_version, time, time + settings.retentionDays * DAY]);
-            await log(query, id, audience, 'created', actor);
+            await log(query, id, 'staff', 'created', actor);
             return id;
         });
     }
@@ -157,22 +145,21 @@ function verification(db, orgs, discord, settings, now = Date.now) {
         return row;
     }
 
-    async function withRequest(query, id, caseRef) {
+    async function withRequest(query, id, reportId) {
         // Lifecycle, credentials and results serialize on the organization before locking the request.
         const initial = await lookup(query, id);
-        const scope = caseScope(caseRef);
-        requireValue(initial[scope.column] === scope.id, 'Verification request not found.', 404, 'not_found');
+        requireValue(initial.report_id === parseReportId(reportId), 'Verification request not found.', 404, 'not_found');
         const [org] = await query('SELECT * FROM organizations WHERE id = ? FOR UPDATE', [initial.organization_id]);
         return { org, record: await lookup(query, id, true) };
     }
 
-    async function customerAction(caseRef, actor, id, action) {
+    async function customerAction(reportId, actor, id, action) {
         choice(action, ['consent', 'withdraw', 'code'], 'customer action');
-        await caseAccess(db.query, caseRef, actor, 'customer');
+        await reportAccess(db.query, reportId, actor, 'customer');
         if (action === 'code') await limit('code:' + digest(actor).toString('hex'), 12);
         return db.transaction(async query => {
-            const { org, record } = await withRequest(query, id, caseRef);
-            const review = await caseAccess(query, caseRef, actor, 'customer', true);
+            const { org, record } = await withRequest(query, id, reportId);
+            const review = await reportAccess(query, reportId, actor, 'customer', true);
             if (action === 'withdraw') {
                 if (record.state === 'withdrawn') return;
                 await query('UPDATE verifications SET state = ?, outcome = NULL, consent_at = NULL, verified_at = NULL, ' +
@@ -180,7 +167,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
                 await log(query, id, 'customer', 'withdrawn');
                 return;
             }
-            requireValue(review.status === 0, 'This case is closed.', 409, 'appeal_closed');
+            requireValue(review.status === 0, 'This report is closed.', 409, 'report_closed');
             const current = state(record, org);
             if (action === 'consent') {
                 if (current === 'authorized') return;
@@ -217,16 +204,16 @@ function verification(db, orgs, discord, settings, now = Date.now) {
     function canCheckDiscord(record, org) {
         return record.source === 'discord' && validScope(record, org) && record.consent_at &&
             record.consent_at + DAY > now() && (record.state === 'authorized' ||
-                record.report_id && record.state === 'completed' && record.outcome === 'unavailable');
+                record.state === 'completed' && record.outcome === 'unavailable');
     }
 
-    async function discordCheck(caseRef, actor, id) {
-        const caseData = await caseAccess(db.query, caseRef, actor, 'staff');
+    async function discordCheck(reportId, actor, id) {
+        const caseData = await reportAccess(db.query, reportId, actor, 'staff');
         await limit('discord:' + digest(caseData.userid).toString('hex'), 10);
         const { org, record, roles } = await db.transaction(async query => {
-            const data = await withRequest(query, id, caseRef);
+            const data = await withRequest(query, id, reportId);
             const { org, record } = data;
-            const review = await caseAccess(query, caseRef, actor, 'staff', true);
+            const review = await reportAccess(query, reportId, actor, 'staff', true);
             requireValue(review.status === 0 && review.userid === caseData.userid && isDiscordId(review.userid) && canCheckDiscord(record, org),
                 'This Discord request requires current customer consent on an open case.', 409, 'request_inactive');
             data.roles = await query('SELECT role_id FROM discord_roles WHERE organization_id = ? AND product = ?',
@@ -236,8 +223,8 @@ function verification(db, orgs, discord, settings, now = Date.now) {
         });
         const outcome = await discord.verify(org.guild_id, roles.map(row => row.role_id), caseData.userid);
         return db.transaction(async query => {
-            const current = await withRequest(query, id, caseRef);
-            const review = await caseAccess(query, caseRef, actor, 'staff', true);
+            const current = await withRequest(query, id, reportId);
+            const review = await reportAccess(query, reportId, actor, 'staff', true);
             requireValue(review.status === 0 && review.userid === caseData.userid && canCheckDiscord(current.record, current.org) &&
                 current.record.verified_at === record.verified_at,
                 'The request changed while Discord was responding.', 409, 'request_inactive');
@@ -246,12 +233,12 @@ function verification(db, orgs, discord, settings, now = Date.now) {
         });
     }
 
-    async function invalidate(caseRef, actor, id, confirm) {
+    async function invalidate(reportId, actor, id, confirm) {
         requireValue(confirm === true, 'Confirm invalidation before correcting this result.');
-        await caseAccess(db.query, caseRef, actor, 'staff');
+        await reportAccess(db.query, reportId, actor, 'staff');
         return db.transaction(async query => {
-            const { record } = await withRequest(query, id, caseRef);
-            await caseAccess(query, caseRef, actor, 'staff');
+            const { record } = await withRequest(query, id, reportId);
+            await reportAccess(query, reportId, actor, 'staff');
             if (['withdrawn', 'invalidated'].includes(record.state)) return;
             await query('UPDATE verifications SET state = ?, challenge = NULL, challenge_until = NULL WHERE id = ?',
                 ['invalidated', id]);
@@ -293,8 +280,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
             [hash, org.id, source, product, now(), now()]);
             requireValue(record && validScope(record, org) && ['authorized', 'completed'].includes(record.state),
                 'Verification code is unavailable for this organization, product, and source.', 404, 'code_unavailable');
-            const review = await findCase(query, caseScope(record.report_id === null ? record.appeal_id :
-                { kind: 'report', id: record.report_id }), true);
+            const review = record.report_id && await findReport(query, record.report_id, true);
             requireValue(review, 'Verification case is unavailable.', 404, 'code_unavailable');
             if (record.state === 'completed') {
                 requireValue(record.outcome === outcome, 'This code already recorded a different result.', 409, 'result_conflict');
@@ -326,8 +312,7 @@ function verification(db, orgs, discord, settings, now = Date.now) {
 
     async function prune() {
         const time = now();
-        await db.query('DELETE FROM verifications WHERE delete_after <= ? OR (appeal_id IS NOT NULL AND NOT EXISTS ' +
-            '(SELECT 1 FROM appeals WHERE appeals.appealid = verifications.appeal_id)) LIMIT 1000', [time]);
+        await db.query('DELETE FROM verifications WHERE delete_after <= ? LIMIT 1000', [time]);
         await db.query('DELETE FROM report_verification_audit WHERE delete_after <= ? LIMIT 1000', [time]);
         await db.query('DELETE FROM report_verification_cases WHERE NOT EXISTS ' +
             '(SELECT 1 FROM reports r WHERE r.reportid = report_verification_cases.report_id ' +
@@ -341,8 +326,8 @@ function verification(db, orgs, discord, settings, now = Date.now) {
     }
 
     return { requests, create, customerAction, discordCheck, invalidate, storeHealth, submitStore, attest, prune,
-        ...reportVerification({ db, orgs, discord, settings, now, caseAccess, create, discordCheck, withRequest,
-            view, state, limit, log, canCheckDiscord, caseId, isDiscordId }) };
+        ...reportVerification({ db, orgs, discord, settings, now, reportAccess, create, discordCheck, withRequest,
+            view, state, limit, log, canCheckDiscord, parseReportId, isDiscordId }) };
 }
 
 module.exports = verification;

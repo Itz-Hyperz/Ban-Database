@@ -26,11 +26,6 @@
 
         <div class="container text-white text-center bg-third container1">
             <h1 class="worksans section-title" style="font-size: 1.75rem;">Staff Panel</h1>
-            <% if (typeof programEnabled !== 'undefined' && programEnabled) { %>
-                <p><a href="/program/review">Appeal verification review</a>
-                · <a href="/program/report-review">Report verification review</a>
-                <% if (config.botOwners.includes(currentUserId)) { %> · <a href="/program/admin">Organization administration</a><% } %></p>
-            <% } %>
             
             <% if(config.botOwners.includes(currentUserId)) { %>
                 <div class="section-label">API Panel</div>

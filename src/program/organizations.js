@@ -17,9 +17,8 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         requireValue(isAdmin(actor), 'Only designated PTD administrators can do that.', 403, 'forbidden');
     }
 
-    async function staff(actor, query = db.query, allowOwner = true) {
-        return isDiscordId(actor) && ((allowOwner && isAdmin(actor)) ||
-            (await query('SELECT 1 FROM staff WHERE userid = ? LIMIT 1', [actor])).length > 0);
+    async function staff(actor, query = db.query) {
+        return isDiscordId(actor) && (await query('SELECT 1 FROM staff WHERE userid = ? LIMIT 1', [actor])).length > 0;
     }
 
     async function bySlug(query, slug, lock = false) {

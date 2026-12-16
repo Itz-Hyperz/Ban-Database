@@ -6,6 +6,7 @@ const discordAdapter = require('./discord');
 const { notifications } = require('./notifications');
 const { assertSchema } = require('./schema');
 const programHttp = require('./http');
+const { tierCommand, organizationCommand, customerCommand } = require('./commands');
 const { HOUR, httpsUrl, discordId, isDiscordId } = require('./validation');
 
 function readSettings(config, env = process.env) {
@@ -52,18 +53,25 @@ function configure(client, app, db, settings) {
     const orgs = organizations(db, discord, settings, owners);
     const checks = verification(db, orgs, discord, settings);
     const outbox = notifications(db, orgs, discord, settings, owners, () => client.user.id);
-    client.program = { db, settings, orgs, checks, outbox };
-    app.locals.programEnabled = true;
-    app.use(programHttp(client));
+    const program = { db, settings, orgs, checks, outbox };
+    app.use(programHttp({ config: client.config, program }));
+    client.program = program;
     const background = (name, action) => () => action().catch(() => console.error('[PTD Program] ' + name + ' failed.'));
     const delivery = background('Notification delivery', outbox.deliver);
     const cleanup = background('Retention cleanup', checks.prune);
-    client.once('ready', () => {
+    const onReady = () => {
+        for (const command of [tierCommand('affiliate'), tierCommand('partner'), organizationCommand, customerCommand]) {
+            client.application?.commands.create(command.info).catch(() => {
+                console.error('[PTD Program] Could not register /' + command.info.name + '.');
+            });
+        }
         delivery();
         cleanup();
         setInterval(delivery, 5000).unref();
         setInterval(cleanup, HOUR).unref();
-    });
+    };
+    if (client.isReady()) onReady();
+    else client.once('ready', onReady);
 }
 
 module.exports = { start, readSettings };
