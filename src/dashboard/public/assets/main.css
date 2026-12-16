@@ -1,6 +1,6 @@
 /* ============================================
    Protect The Devs – Professional Dark Tech UI
-   Accent: #2b98e0 | Clean · Geometric · Discord-ready
+   Accent: dynamic from config.themeColor | Clean · Geometric · Discord-ready
    ============================================ */
 
 :root {
@@ -44,8 +44,8 @@ html, body {
 body {
     background: var(--bg-primary);
     background-image:
-        linear-gradient(180deg, rgba(121, 43, 224, 0.04) 0%, transparent 40%),
-        radial-gradient(ellipse 80% 40% at 50% -10%, rgba(121, 43, 224, 0.1), transparent);
+        linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, transparent) 0%, transparent 40%),
+        radial-gradient(ellipse 80% 40% at 50% -10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent);
     background-attachment: fixed;
     color: var(--text-primary);
     font-family: var(--font);
@@ -79,12 +79,12 @@ a {
 }
 
 a:hover {
-    color: #b093ff;
+    color: var(--accent-bright);
 }
 
 /* ========== Navbar (kept clean & sticky) ========== */
 .navbar {
-    background: rgba(19, 12, 28, 0.9) !important;
+    background: color-mix(in srgb, var(--bg-secondary) 90%, transparent) !important;
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     border-bottom: 1px solid var(--border);
@@ -184,7 +184,7 @@ a:hover {
     font-size: clamp(2.4rem, 5.5vw, 3.6rem);
     font-weight: 800;
     letter-spacing: -0.03em;
-    background: linear-gradient(135deg, #efe0fe 0%, #704df0 50%, #5b2be0 100%);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent-bright) 40%, white) 0%, var(--accent-bright) 50%, var(--accent-deep) 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
@@ -286,7 +286,7 @@ a:hover {
 }
 
 .action-card:hover .iconhellyeah {
-    color: #a97dfc;
+    color: var(--accent-bright);
 }
 
 .action-card h2 {
@@ -435,7 +435,7 @@ label {
 
 code, .codeforced {
     font-family: var(--font-mono);
-    background: rgba(43, 152, 224, 0.1);
+    background: var(--accent-soft);
     color: var(--accent-bright);
     padding: 0.18em 0.45em;
     border-radius: 4px;
@@ -455,13 +455,13 @@ code, .codeforced {
 }
 
 .guild-manage {
-    border-color: #8160fa !important;
-    color: #af93fd !important;
+    border-color: var(--accent) !important;
+    color: var(--accent-bright) !important;
 }
 
 .guild-manage:hover {
-    background: #8160fa !important;
-    color: #150b20 !important;
+    background: var(--accent) !important;
+    color: var(--bg-primary) !important;
 }
 
 .guild-invite {
@@ -471,7 +471,7 @@ code, .codeforced {
 
 .guild-invite:hover {
     background: var(--success) !important;
-    color: #110b20 !important;
+    color: var(--bg-primary) !important;
 }
 
 .imgguildstyle-invite {
@@ -479,7 +479,7 @@ code, .codeforced {
 }
 
 .imgguildstyle-manage {
-    border-color: #9660fa !important;
+    border-color: var(--accent) !important;
 }
 
 /* ========== Footer ========== */
@@ -555,7 +555,7 @@ table {
 }
 
 .table th {
-    background: rgba(136, 43, 224, 0.08) !important;
+    background: var(--accent-soft) !important;
     color: var(--accent-bright) !important;
     font-weight: 600;
     border-color: var(--border) !important;
@@ -655,7 +655,7 @@ table {
 .error-code {
     font-size: clamp(4rem, 12vw, 6.5rem);
     font-weight: 800;
-    background: linear-gradient(135deg, #9f7dfc, #612be0);
+    background: linear-gradient(135deg, var(--accent-bright), var(--accent-deep));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
@@ -697,12 +697,12 @@ table {
 }
 
 ::-webkit-scrollbar-thumb {
-    background: rgba(136, 43, 224, 0.28);
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
     border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: rgba(121, 43, 224, 0.5);
+    background: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
 /* ========== Responsive ========== */
