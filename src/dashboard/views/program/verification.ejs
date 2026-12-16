@@ -2,9 +2,6 @@
 <% const reviewingReport = audience === 'staff'; %>
 <% if (reviewingReport) { %><p><a href="/program/report-review">Find a report</a></p><% } %>
 <p class="program-intro">Ownership evidence supports human review. A Discord role is a membership signal. A store entitlement result comes from the store integration. A missing role, unconfirmed result, or provider failure carries no automatic consequence.</p>
-<% if (reviewingReport) { %>
-    <p><a href="<%= path %>?affiliations=1#affiliations">Authorized customer affiliations</a></p>
-<% } %>
 <% if (affiliations) { %>
     <section class="program-section" id="affiliations">
         <h2>Authorized customer affiliations</h2>
@@ -20,17 +17,16 @@
 <% } %>
 <% if (report.open && reviewingReport) { %>
     <section class="program-section" id="check-customer">
-        <h2>Check customer status</h2>
+        <h2>Check customer role</h2>
         <form method="post" action="<%= path %>" class="program-inline">
             <%- include('_csrf') %>
             <label>Organization slug <input name="slug" maxlength="48" required></label>
-            <label>Product slug <input name="product" maxlength="48" value="general" required></label>
-            <label>Source <select name="source">
-                <option value="">Use existing or configured source</option>
+            <label>Product slug (optional) <input name="product" maxlength="48" placeholder="general"></label>
+            <label>Verification method <select name="source">
                 <% for (const source of sources) { %><option value="<%= source %>"><%= sourceNames[source] %></option><% } %>
             </select></label>
-            <label class="program-check"><input type="checkbox" name="notify" value="yes"> Send a private authorization link if needed</label>
-            <button name="action" value="check-scope">Check customer status</button>
+            <label class="program-check"><input type="checkbox" name="notify" value="yes"> Send an authorization link for store or representative verification</label>
+            <button name="action" value="check-scope">Check customer</button>
         </form>
     </section>
 <% } %>

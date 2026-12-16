@@ -4,8 +4,10 @@ const discord = require('discord.js');
 const { Collection, ApplicationCommand } = discord;
 const express = require('express');
 const { readSettings } = require('../src/program');
+const { programHttp } = require('../src/program/http');
 const mountProgram = require('../src/program/mount');
 const discordAdapter = require('../src/program/discord');
+const { registerCommands } = require('../src/program/register-commands');
 const { httpsUrl, logoUrl, token, tokenDigest, idList, identifier, isDiscordId } = require('../src/program/validation');
 
 const guildId = '200000000000000001';
@@ -15,13 +17,18 @@ const customerId = '200000000000000004';
 
 test('program settings and identity validation', () => {
     assert.equal(readSettings({}, {}), null);
-    const env = { PTD_PROGRAM_ENABLED: '1', PTD_SESSION_SECRET: 'test-only-placeholder-session-secret' };
+    const env = { PTD_PROGRAM_ENABLED: '1' };
     const config = { website: { domain: 'https://ptd.example' }, botOwners: [botId] };
     const settings = readSettings(config, env);
     assert.equal(settings.documentation, 'https://ptd.example/program/guide');
     assert.equal(settings.retentionDays, 30);
+    assert.deepEqual(settings.trustedProxies, ['loopback']);
+    assert.deepEqual(readSettings(config, { ...env, PTD_PROGRAM_TRUSTED_PROXY_IPS: '172.18.0.2, ::1, 172.18.0.2' }).trustedProxies,
+        ['loopback', '172.18.0.2', '::1']);
+    for (const invalidProxy of ['172.18.0.0/16', 'nginx', 'fe80::1%eth0']) {
+        assert.throws(() => readSettings(config, { ...env, PTD_PROGRAM_TRUSTED_PROXY_IPS: invalidProxy }), /individual IPv4 or IPv6/);
+    }
     assert.throws(() => readSettings(config, { ...env, PTD_PROGRAM_RETENTION_DAYS: '999' }));
-    assert.throws(() => readSettings(config, { PTD_PROGRAM_ENABLED: '1' }));
     assert.throws(() => readSettings({ ...config, website: { domain: 'http://ptd.example' } }, env));
     assert.throws(() => readSettings({ ...config, botOwners: ['YOUR_USER_ID_HERE'] }, env));
     assert.throws(() => httpsUrl('https://user:password@ptd.example'));
@@ -60,7 +67,7 @@ test('program startup cannot block or take over an existing route', async t => {
 });
 
 test('program slash schemas serialize through Discord.js 13', () => {
-    for (const name of ['affiliate', 'partner', 'organization', 'customer']) {
+    for (const name of ['organization', 'customer']) {
         const command = require('../src/commands/slash/' + name);
         const transformed = command.info.options.map(option => ApplicationCommand.transformOption(option));
         for (const option of transformed) {
@@ -72,12 +79,79 @@ test('program slash schemas serialize through Discord.js 13', () => {
             }
         }
         assert.equal(command.info.dmPermission, false);
-        if (name === 'partner') assert.ok(!transformed.some(option => option.name === 'add'));
-        if (name === 'customer') assert.deepEqual(transformed.map(option => option.name), ['check', 'affiliations']);
+        if (name === 'organization') assert.deepEqual(transformed.map(option => option.name), ['setup', 'admin']);
+        if (name === 'customer') assert.deepEqual(transformed.map(option => [option.name, ...option.options.map(input => input.name)]), [['check', 'case']]);
     }
 });
 
-test('report posting adds a staff review link without waiting for verification setup', async () => {
+test('the store API requires HTTPS from a configured proxy', async t => {
+    const config = { website: { domain: 'https://ptd.example' }, botOwners: [botId] };
+    const settings = readSettings(config, {
+        PTD_PROGRAM_ENABLED: '1', PTD_PROGRAM_TRUSTED_PROXY_IPS: '172.18.0.2'
+    });
+    const app = express();
+    let peerIp = '172.18.0.3';
+    app.use((req, res, next) => {
+        // Stand in for a connection from a separate proxy container.
+        Object.defineProperty(req.socket, 'remoteAddress', { value: peerIp, configurable: true });
+        next();
+    });
+    app.use(programHttp({ settings, checks: {} }));
+    const server = await new Promise(resolve => {
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const url = 'http://127.0.0.1:' + server.address().port + '/api/v1/store/health';
+    const get = protocol => fetch(url, {
+        redirect: 'manual', headers: { Connection: 'close', 'X-Forwarded-Proto': protocol }
+    });
+
+    const untrusted = await get('https');
+    assert.equal(untrusted.status, 403);
+    assert.equal((await untrusted.json()).error.code, 'https_required');
+    peerIp = '172.18.0.2';
+    assert.equal((await get('http')).status, 403);
+    const secure = await get('https');
+    assert.equal(secure.status, 401);
+});
+
+test('program registers two commands and retires only matching legacy global commands after successful registration', async () => {
+    const posted = [];
+    const errors = [];
+    const summaries = [];
+    const retired = [];
+    let fail = true;
+    const commands = Object.assign(id => ({ delete: async () => retired.push(id) }), {
+        post: async ({ data }) => {
+            posted.push(data);
+            if (fail && data.name === 'customer') throw Object.assign(new Error('Private error details'), { httpStatus: 403, code: 50001 });
+        },
+        get: async () => [
+            { id: customerId, name: 'affiliate', type: 1, description: 'Manage approved PTD affiliate organizations' },
+            { id: guildId, name: 'partner', type: 1, description: 'Another command' },
+            { id: roleId, name: 'help', type: 1, description: 'Unrelated command' }
+        ]
+    });
+    const client = { api: {
+        applications(id) {
+            if (id === '@me') return { get: async () => ({ id: botId }) };
+            assert.equal(id, botId);
+            return { commands };
+        }
+    } };
+    const registered = await registerCommands(client, { error: value => errors.push(value), info: value => summaries.push(value) });
+    assert.deepEqual(posted.map(command => command.name), ['organization', 'customer']);
+    assert.ok(posted.every(command => command.dm_permission === false));
+    assert.deepEqual(registered, ['/organization']);
+    assert.deepEqual(retired, []);
+    assert.deepEqual(errors, ['[PTD Program] Could not register /customer. HTTP 403, code 50001']);
+    assert.deepEqual(summaries, ['[PTD Program] Registered 1/2 global Discord commands.']);
+    fail = false;
+    await registerCommands(client, { error: value => errors.push(value), info: value => summaries.push(value) });
+    assert.deepEqual(retired, [customerId]);
+});
+
+test('report posting adds a private review panel button without waiting for verification setup', async () => {
     const calls = [];
     const messages = [];
     let finish;
@@ -102,40 +176,54 @@ test('report posting adds a staff review link without waiting for verification s
     for (const [index, id] of [21, 22].entries()) {
         const uploaded = messages[index + 1];
         assert.equal(uploaded.components[0].components[0].customId, 'acceptReport');
-        assert.ok(uploaded.components[1].components[0].url.endsWith('/program/report-review/' + id + '#check-customer'));
-        assert.ok(uploaded.components[1].components[1].url.endsWith('/program/report-review/' + id + '?affiliations=1#affiliations'));
+        assert.equal(uploaded.components[1].components.length, 1);
+        assert.equal(uploaded.components[1].components[0].label, 'Verify customer');
+        assert.equal(uploaded.components[1].components[0].customId, 'ptd:report:' + id);
     }
     assert.deepEqual(calls, [21, 22]);
     finish();
 });
 
-test('customer command responses are ephemeral', async () => {
+test('welcome embeds show install only when needed and give store-only affiliates the portal', () => {
+    const { messageFor } = require('../src/program/notifications');
+    const onboarding = { action: 'registered', audience: 'representative', guild_id: guildId, tier: 'partner',
+        slug: 'test-studio', name: 'Test Studio' };
+    const settings = { origin: 'https://ptd.example', documentation: 'https://ptd.example/program/guide' };
+    const missing = JSON.parse(JSON.stringify(messageFor(onboarding, settings, botId)));
+    assert.deepEqual(missing.components[0].components.map(button => button.label), ['Add PTD', 'Store integration', 'Setup guide']);
+    const install = new URL(missing.components[0].components[0].url);
+    assert.equal(install.searchParams.get('permissions'), '0');
+    assert.equal(install.searchParams.get('guild_id'), guildId);
+    assert.doesNotMatch(missing.embeds[0].description, new RegExp(guildId + '|test-studio|https://'));
+    const configured = messageFor({ ...onboarding, discord_configured: true }, settings, botId, { installed: true, name: 'Studio Discord' });
+    assert.match(configured.embeds[0].description, /Studio Discord.*review your saved roles/);
+    assert.deepEqual(configured.components[0].components.map(button => button.label), ['Store integration', 'Setup guide']);
+    const store = messageFor({ ...onboarding, guild_id: null }, settings, botId);
+    assert.doesNotMatch(store.embeds[0].description, /organization setup/);
+    assert.equal(store.components[0].components[0].label, 'Store integration');
+});
+
+test('the customer command opens an ephemeral panel for the requested report', async () => {
     const command = require('../src/commands/slash/customer');
     const deferred = [];
     const replies = [];
     const interaction = {
         user: { id: botId },
-        options: { getString: () => null, getInteger: name => name === 'case' ? 21 : null, getSubcommand: () => 'affiliations' },
+        options: { getString: () => null, getInteger: name => name === 'case' ? 21 : null, getSubcommand: () => 'check' },
         deferReply: async value => { deferred.push(value); },
         editReply: async value => { replies.push(value); }
     };
-    await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' },
-        checks: { reportAffiliations: async () => ({ rows: [], page: 1, more: false }) } } }, null, interaction);
-    assert.deepEqual(deferred, [{ ephemeral: true }]);
-    assert.match(replies[0].embeds[0].description, /purchase history is unknown/);
-    assert.deepEqual(replies[0].allowedMentions.parse, []);
-    interaction.options.getSubcommand = () => 'check';
-    interaction.options.getString = name => ({ organization: 'example-studio', product: 'example-editor', source: 'store' })[name] ?? null;
-    interaction.options.getBoolean = () => true;
-    await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' }, checks: {
-        reportCheck: async (...args) => {
-            assert.deepEqual(args, [21, botId, 'example-studio', 'example-editor', 'store', true]);
-            return { name: 'Example Studio', tier: 'affiliate', product: 'example-editor', source: 'store',
-                status: 'awaiting_consent', path: '/program/report-requests/21' };
+    await command.run({ program: { settings: { origin: 'https://ptd.example' }, checks: {
+        requireStaffReport: async (id, actor) => {
+            assert.deepEqual([id, actor], [21, botId]);
+            return { id };
         }
     } } }, null, interaction);
-    assert.deepEqual(deferred[1], { ephemeral: true });
-    assert.match(replies[1].embeds[0].fields[0].value, /\/program\/report-requests\/21/);
+    assert.deepEqual(deferred, [{ ephemeral: true }]);
+    assert.match(replies[0].embeds[0].title, /Report #21/);
+    assert.deepEqual(replies[0].allowedMentions.parse, []);
+    assert.deepEqual(replies[0].components[0].components.map(button => button.label),
+        ['Check organization', 'View verified affiliations', 'Report review']);
 });
 
 test('Discord adapter only fetches the bot and one authorized member and treats missing evidence as inconclusive', async () => {

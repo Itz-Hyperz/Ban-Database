@@ -1,7 +1,7 @@
 <%- include('_top', { title: 'Verification integration guide' }) %>
 <section class="program-section">
     <h2>Discord customer roles</h2>
-    <p>Ask a PTD administrator to register your representative Discord IDs and approved server ID. Install PTD in that server with the application commands scope. A registered representative with Manage Server can run <code>/organization setup-discord</code>, <code>/organization customer-roles</code>, and <code>/organization test-verification</code>. A missing member or role yields an inconclusive result.</p>
+    <p>Use the installation link in your welcome message if PTD is missing from your approved server. A registered representative with Manage Server can run <code>/organization setup</code> in that server to choose a customer role and check the connection. Open <strong>Advanced roles</strong> to add products or multiple roles.</p>
     <p>Use <code>general</code> for the standard customer role, or agree on a product slug with PTD staff for product-specific roles.</p>
 </section>
 <section class="program-section">
@@ -13,8 +13,8 @@
     <p>For a manual check, a representative can enter a code scoped to the manual source on the integration settings page.</p>
 </section>
 <section class="program-section">
-    <h2>Appeals and consent</h2>
-    <p>If a PTD reviewer sends you a private report verification link, sign in as the reported Discord user. Review the organization, product, and source before deciding whether to authorize the request.</p>
+    <h2>Report verification</h2>
+    <p>PTD staff can check a mapped Discord customer role for an open report. If a reviewer sends a private store or representative verification link, sign in as the reported Discord user and review the organization, product, and source before deciding whether to authorize it.</p>
     <% if (support) { %><p><a href="<%= support %>" rel="noopener noreferrer">Contact PTD support</a></p><% } %>
 </section>
 <%- include('_end') %>

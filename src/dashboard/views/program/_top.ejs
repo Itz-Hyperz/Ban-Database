@@ -9,11 +9,19 @@
     <link rel="stylesheet" href="/program/assets/program.css">
 </head>
 <body>
-    <nav class="program-nav" aria-label="Program navigation">
-        <a href="/"><img src="/program/assets/logo.png" alt="" width="30" height="30"> <%= config.website.siteName %></a>
-        <a href="/partners">Affiliates &amp; partners</a>
-        <a href="/program/guide">Integration guide</a>
-        <a href="/account">My account</a>
+    <% const isDirectory = typeof publicDirectory !== 'undefined' && publicDirectory; %>
+    <nav class="navbar program-nav" aria-label="Program navigation">
+        <div class="container-fluid program-nav-inner">
+            <a class="navbar-brand" href="/">
+                <img src="/program/assets/logo.png" alt="" width="32" height="32">
+                <%= config.website.siteSlogan || config.website.siteName || 'Protect The Devs' %>
+            </a>
+            <ul class="program-nav-links">
+                <li><a class="nav-link" href="/partners"<% if (isDirectory) { %> aria-current="page"<% } %>>Affiliates &amp; partners</a></li>
+                <li><a class="nav-link" href="/program/guide">Integration guide</a></li>
+                <li><a class="nav-link" href="/account">My account</a></li>
+            </ul>
+        </div>
     </nav>
-    <main class="program-page">
-        <h1><%= title %></h1>
+    <main class="container1 program-page<%= isDirectory ? ' program-directory' : '' %>">
+        <h1 class="<%= isDirectory ? 'hero-title' : 'section-title' %>"><%= title %></h1>

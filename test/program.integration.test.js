@@ -2,17 +2,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
-const { createHmac, randomBytes } = require('node:crypto');
+const { randomBytes } = require('node:crypto');
 const { promisify } = require('node:util');
 const mysql = require('mysql');
 const express = require('express');
+const passport = require('passport');
+const dashboard = require('../src/dashboard/routing');
 const createDb = require('../src/program/database');
 const organizations = require('../src/program/organizations');
 const verification = require('../src/program/verification');
 const { notifications } = require('../src/program/notifications');
 const { readSettings } = require('../src/program');
 const { DAY, HOUR } = require('../src/program/validation');
-const programHttp = require('../src/program/http');
+const { programHttp } = require('../src/program/http');
+const { website } = require('../src/program/web');
 const { tables } = require('../src/program/schema');
 const migrate = require('../migrations/migrate-affiliate-partner-program');
 const { submitFixture } = require('../examples/store-fixture');
@@ -28,7 +31,7 @@ const config = {
     website: { ...require('../config').website, domain: 'https://ptd.example', oauthId: ids.bot, oauthToken: 'dummy' }
 };
 const settings = readSettings(config, {
-    PTD_PROGRAM_ENABLED: '1', PTD_SESSION_SECRET: 'integration-test-only-session-secret',
+    PTD_PROGRAM_ENABLED: '1',
     PTD_PROGRAM_SUPPORT_URL: 'https://ptd.example/support', PTD_PROGRAM_OWNER_CHANNEL: ids.alerts,
     PTD_PROGRAM_LOGO_ORIGINS: 'https://images.example', PTD_PROGRAM_RETENTION_DAYS: '2'
 });
@@ -138,7 +141,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     let verifyResult = 'verified';
     let beforeDiscordResult = async () => {};
     const now = () => time;
+    const guildRoles = new Map([[ids.role, { id: ids.role, name: 'Customer' }], [ids.role2, { id: ids.role2, name: 'Editor customer' }]]);
     const discord = {
+        guildDetails: guild => ({ installed: guild === ids.guild, name: guild === ids.guild ? 'Example Studio Discord' : undefined }),
+        roleOptions: async guild => guild === ids.guild ? [...guildRoles.values()] : null,
         health: async (guild, roles) => {
             const ok = guild === ids.guild && roles.length > 0 && roles.every(role => [ids.role, ids.role2].includes(role));
             return { ok, message: ok ? 'Discord ready' : 'Discord role unavailable' };
@@ -146,8 +152,8 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         verify: async (guild, roles, user) => {
             assert.equal(guild, ids.guild);
             assert.ok([ids.customer, ids.reported].includes(user));
-            assert.ok(roles.includes(ids.role));
-            discordLookups.push(user);
+            assert.ok(roles.length && roles.every(role => guildRoles.has(role)));
+            discordLookups.push({ guild, roles, user });
             await beforeDiscordResult();
             return verifyResult;
         },
@@ -164,29 +170,49 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     await checks.linkReport(seedReport);
     const outbox = notifications(db, orgs, discord, settings, config.botOwners, () => ids.bot, now);
     const app = express();
-    app.use(programHttp({ config, program: { db, settings, orgs, checks } }));
-    app.get('/auth/discord', (req, res) => res.send('Legacy sign-in'));
+    const program = { settings, orgs, checks, discord, outbox };
+    program.pages = website(config, program);
+    app.use(programHttp(program));
+    const previousProgramFlag = process.env.PTD_PROGRAM_ENABLED;
+    process.env.PTD_PROGRAM_ENABLED = '1';
+    try {
+        await dashboard({ config, program, user: { avatarURL: () => '' } }, pool, app);
+    } finally {
+        if (previousProgramFlag === undefined) delete process.env.PTD_PROGRAM_ENABLED;
+        else process.env.PTD_PROGRAM_ENABLED = previousProgramFlag;
+    }
+    const strategy = passport._strategy('discord');
+    t.mock.method(strategy._oauth2, 'getOAuthAccessToken', (code, params, done) => {
+        assert.ok(Object.values(ids).includes(code));
+        done(null, code, 'fixture-refresh-token', {});
+    });
+    t.mock.method(strategy, 'userProfile', (id, done) => done(null, { id }));
     server = await new Promise(resolve => {
         const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
     });
     const origin = 'http://127.0.0.1:' + server.address().port;
     const request = (path, options = {}) => fetch(origin + path, {
-        ...options, headers: { 'X-Forwarded-Proto': 'https', ...options.headers }, redirect: 'manual'
+        ...options, headers: { ...(path.startsWith('/api/v1/') ? { 'X-Forwarded-Proto': 'https' } : {}), ...options.headers },
+        redirect: 'manual'
     });
     const get = (path, token) => request(path, { headers: { Authorization: 'Bearer ' + token } });
     const storeResult = (token, body) => request('/api/v1/store/results', {
         method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
     });
-    async function signedSession(actor) {
-        const sid = randomBytes(24).toString('base64url');
-        const signature = createHmac('sha256', settings.sessionSecret).update(sid).digest('base64').replace(/=+$/, '');
-        const csrf = randomBytes(32).toString('hex');
-        const expires = Date.now() + DAY;
-        const session = { cookie: { secure: true, originalMaxAge: DAY, expires: new Date(expires) }, passport: { user: actor },
-            programCsrf: csrf };
-        await db.query('INSERT INTO web_sessions (sid, data, expires_at) VALUES (?, ?, ?)', [sid, JSON.stringify(session), expires]);
-        return { csrf, cookie: '__Host-ptd-program=' + encodeURIComponent('s:' + sid + '.' + signature) };
+    async function signedSession(actor, formPath) {
+        const response = await request('/auth/discord/callback?code=' + actor);
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get('location'), '/');
+        const cookie = response.headers.get('set-cookie').split(';')[0];
+        assert.match(cookie, /^connect\.sid=/);
+        const result = { cookie };
+        if (formPath) {
+            const form = await request(formPath, { headers: { Cookie: cookie } });
+            assert.equal(form.status, 200);
+            result.csrf = (await form.text()).match(/name="_csrf" value="([a-f0-9]{64})"/)[1];
+        }
+        return result;
     }
     async function proof(source, product = 'general') {
         const id = await checks.create(seedReport, ids.staff, profile.slug, product, source);
@@ -195,6 +221,20 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     }
 
     await t.test('registration, access controls, notification recovery, public fields, and tier changes', async () => {
+        const [directory, theme, layout] = await Promise.all([
+            request('/partners'), request('/program/assets/main.css'), request('/program/assets/program.css')
+        ]);
+        assert.equal(directory.status, 200);
+        const emptyDirectory = await directory.text();
+        assert.match(emptyDirectory, /navbar program-nav/);
+        assert.match(emptyDirectory, /container1 program-page program-directory/);
+        assert.match(emptyDirectory, /class="program-empty">No partners are listed yet/);
+        assert.match(emptyDirectory, /class="program-empty">No affiliates are listed yet/);
+        for (const stylesheet of [theme, layout]) {
+            assert.equal(stylesheet.status, 200);
+            assert.match(stylesheet.headers.get('content-type'), /^text\/css\b/);
+            assert.ok(emptyDirectory.includes(new URL(stylesheet.url).pathname));
+        }
         await assert.rejects(orgs.register(ids.staff, profile), { code: 'forbidden' });
         await assert.rejects(orgs.list(ids.rep), { code: 'forbidden' });
         assert.equal(await orgs.register(owner, profile), profile.slug);
@@ -222,10 +262,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(await orgs.resend(owner, profile.slug), false);
         await outbox.deliver();
         const onboarding = deliveries.find(row => row.recipient === ids.rep);
-        assert.match(onboarding.message, /Affiliate.*Program/);
-        assert.match(onboarding.message, /\/organization setup-discord/);
-        assert.match(onboarding.message, /\/organization test-verification/);
-        assert.match(onboarding.message, /ptd\.example\/support/);
+        assert.match(onboarding.message.embeds[0].title, /Affiliate.*Program/);
+        assert.match(onboarding.message.embeds[0].description, /\/organization setup.*Example Studio Discord/);
+        assert.deepEqual(onboarding.message.components[0].components.map(button => button.label), ['Store integration', 'Setup guide']);
+        assert.doesNotMatch(onboarding.message.embeds[0].description, /example-studio|200000000000000107|https:\/\//);
         assert.equal(await orgs.status(owner, profile.slug, 'active'), true);
         assert.equal(await orgs.status(owner, profile.slug, 'active'), false);
         await orgs.status(owner, other.slug, 'active');
@@ -237,6 +277,8 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const html = await (await request('/partners')).text();
         assert.match(html, /PTD Partner/);
         assert.match(html, /PTD Affiliate/);
+        assert.match(html, /program-grid program-featured/);
+        assert.doesNotMatch(html, /class="program-empty"/);
         assert.match(html, /Game tools &amp; &lt;testing&gt;/);
         assert.ok(!html.includes(ids.rep) && !html.includes(ids.guild));
         const original = await orgs.inspect(owner, profile.slug, true);
@@ -247,7 +289,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(updated.id, original.id);
         assert.equal(updated.changes.filter(row => row.action === 'tier_changed').length, 2);
         await outbox.deliver();
-        assert.equal(deliveries.filter(row => row.recipient === ids.rep && row.message.includes('changed tier')).length, 2);
+        assert.equal(deliveries.filter(row => row.recipient === ids.rep && row.message.embeds?.[0].description.includes('changed tier')).length, 2);
     });
 
     await t.test('Discord setup, report ownership, consent, freshness and correction', async () => {
@@ -255,8 +297,15 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await assert.rejects(orgs.roles(ids.rep, profile.slug, { ...approvedContext, guildId: ids.role }, 'general', ids.role), { code: 'wrong_guild' });
         await assert.rejects(orgs.roles(ids.otherRep, profile.slug, approvedContext, 'general', ids.role), { code: 'forbidden' });
         await assert.rejects(orgs.roles(ids.rep, profile.slug, approvedContext, 'general', ids.guild), { code: 'discord_unavailable' });
-        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'general', [ids.role, ids.role2].join(',')), true);
         assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'example-editor', ids.role), true);
+        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'example-editor', ids.role), false);
+        const productOnly = await orgs.testDiscord(ids.rep, profile.slug, approvedContext);
+        assert.equal(productOnly.ok, true);
+        assert.match(productOnly.message, /Tested scopes: `example-editor`/);
+        const unmappedGeneral = await orgs.testDiscord(ids.rep, profile.slug, approvedContext, 'general');
+        assert.equal(unmappedGeneral.ok, false);
+        assert.match(unmappedGeneral.message, /No Discord roles are mapped for `general`\. Saved scopes: `example-editor`/);
+        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'general', [ids.role, ids.role2].join(',')), true);
         await assert.rejects(orgs.roles(ids.rep, profile.slug, approvedContext, 'general', ''), { code: 'invalid_input' });
         assert.equal((await orgs.testDiscord(ids.rep, profile.slug, approvedContext)).ok, true);
         assert.equal((await orgs.list(owner, { integration: 'discord' })).rows.length, 1);
@@ -295,29 +344,31 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(legacyBan.active, 1);
     });
 
-    await t.test('OAuth session protections, staff dashboard, and representative-only credential setup', async () => {
-        const anonymous = await request('/program/admin');
+    await t.test('dashboard sign-in restores the program destination and keeps program authorization and CSRF checks', async () => {
+        const reportReview = '/program/report-review/' + seedReport + '?affiliations=1';
+        const anonymous = await request(reportReview);
         assert.equal(anonymous.status, 302);
-        assert.equal(anonymous.headers.get('location'), '/program/auth/discord');
-        const start = await request('/program/auth/discord');
+        assert.equal(anonymous.headers.get('location'), '/auth/discord');
+        const anonymousCookie = anonymous.headers.get('set-cookie').split(';')[0];
+        assert.match(anonymousCookie, /^connect\.sid=/);
+        const start = await request('/auth/discord', { headers: { Cookie: anonymousCookie } });
         const parameters = new URL(start.headers.get('location')).searchParams;
-        assert.ok(parameters.get('state'));
-        assert.equal(parameters.get('scope'), 'identify');
-        assert.equal(parameters.get('redirect_uri'), settings.origin + '/program/auth/discord/callback');
-        const oauthSession = start.headers.get('set-cookie');
-        assert.match(oauthSession, /^__Host-ptd-program=.*; Path=\/.*; Secure/);
-        assert.equal((await request('/program/auth/discord/callback?code=test&state=invalid', {
-            headers: { Cookie: oauthSession.split(';')[0] }
-        })).status, 403);
-        const legacy = await request('/auth/discord');
-        assert.equal(await legacy.text(), 'Legacy sign-in');
-        assert.equal(legacy.headers.get('set-cookie'), null);
+        assert.equal(parameters.get('redirect_uri'), settings.origin + '/auth/discord/callback');
+        const callback = await request('/auth/discord/callback?code=' + ids.staff, { headers: { Cookie: anonymousCookie } });
+        assert.equal(callback.status, 302);
+        assert.equal(callback.headers.get('location'), reportReview);
+        const staffCookie = callback.headers.get('set-cookie').split(';')[0];
+        assert.match(staffCookie, /^connect\.sid=/);
+        assert.notEqual(staffCookie, anonymousCookie);
+        assert.equal((await request(reportReview, { headers: { Cookie: staffCookie } })).status, 200);
+        assert.equal((await request(reportReview, { headers: { Cookie: anonymousCookie } })).status, 302);
+
         const admin = await signedSession(owner);
         const nonAdmin = await signedSession(ids.staff);
-        const rep = await signedSession(ids.rep);
+        const rep = await signedSession(ids.rep, '/program/integration/' + profile.slug);
         const customer = await signedSession(ids.customer);
         assert.equal((await request('/program/admin', {
-            headers: { Cookie: admin.cookie.replace('__Host-ptd-program', 'connect.sid') }
+            headers: { Cookie: admin.cookie.replace('connect.sid', '__Host-ptd-program') }
         })).status, 302);
         assert.equal((await request('/program/admin', { headers: { Cookie: admin.cookie } })).status, 200);
         assert.equal((await request('/program/admin', { headers: { Cookie: nonAdmin.cookie } })).status, 403);
@@ -337,6 +388,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
             body: new URLSearchParams({ _csrf: '0'.repeat(64), action: 'issue' })
         })).status, 403);
+        assert.equal((await request('/program/integration/' + profile.slug, {
+            method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue', extra: 'x'.repeat(8192) })
+        })).status, 413);
         const response = await request('/program/integration/' + profile.slug, {
             method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
             body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
@@ -357,35 +412,40 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const scope = id;
         await checks.linkReport(id);
         await checks.linkReport(unrelated);
-        assert.equal((await checks.reportOrganizations(id, ids.staff, 'example'))[0].slug, profile.slug);
-        await assert.rejects(checks.reportOrganizations(id, ids.owner, ''), { code: 'forbidden' });
+        assert.ok((await checks.reportOrganizationPage(id, ids.staff)).rows.some(row => row.slug === profile.slug));
+        await assert.rejects(checks.reportOrganizationPage(id, ids.owner), { code: 'forbidden' });
         await assert.rejects(checks.reportAffiliations(unsubmitted, ids.staff), { code: 'not_found' });
         await assert.rejects(checks.reportAffiliations(id, ids.rep), { code: 'forbidden' });
         assert.deepEqual((await checks.reportAffiliations(id, ids.staff)).rows, []);
 
         const beforeConsent = discordLookups.length;
-        const offered = await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true);
-        assert.equal(offered.status, 'awaiting_consent');
-        assert.equal(offered.delivery, 'sent');
-        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true)).delivery, 'already_requested');
-        assert.equal(deliveries.filter(row => row.audience === 'customer' && row.recipient === ids.reported).length, 1);
+        const unmapped = await checks.reportCheck(id, ids.staff, profile.slug, 'unmapped-product', 'discord');
+        assert.equal(unmapped.status, 'unavailable');
+        assert.match(unmapped.message, /No Discord role is mapped/);
+        assert.equal(unmapped.path, undefined);
+        const legacyRequest = await checks.create(id, ids.staff, profile.slug, 'general', 'discord');
         assert.equal(discordLookups.length, beforeConsent);
         await assert.rejects(checks.create(scope, ids.reported, profile.slug, 'general', 'discord'), { code: 'forbidden' });
-        await assert.rejects(checks.customerAction(scope, ids.stranger, offered.id, 'consent'), { code: 'not_found' });
-        await assert.rejects(checks.customerAction(unrelated, ids.reported, offered.id, 'consent'), { code: 'not_found' });
-        await checks.customerAction(scope, ids.reported, offered.id, 'consent');
+        await assert.rejects(checks.customerAction(scope, ids.stranger, legacyRequest, 'consent'), { code: 'not_found' });
+        await assert.rejects(checks.customerAction(unrelated, ids.reported, legacyRequest, 'consent'), { code: 'not_found' });
+        await checks.customerAction(scope, ids.reported, legacyRequest, 'consent');
         verifyResult = 'unavailable';
-        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general')).status, 'unavailable');
+        assert.equal((await checks.discordCheck(id, ids.staff, legacyRequest)).status, 'unavailable');
         verifyResult = 'verified';
-        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general')).status, 'verified');
-        assert.deepEqual(discordLookups.slice(beforeConsent), [ids.reported, ids.reported]);
+        assert.equal((await checks.discordCheck(id, ids.staff, legacyRequest)).status, 'verified');
+        assert.deepEqual(discordLookups.slice(beforeConsent).map(lookup => lookup.user), [ids.reported, ids.reported]);
 
-        const manual = await checks.reportCheck(id, ids.staff, other.slug, 'general', 'manual');
+        const manual = await checks.reportCheck(id, ids.staff, other.slug, 'general', 'manual', true);
+        assert.equal(manual.status, 'awaiting_consent');
+        assert.equal(manual.delivery, 'sent');
+        assert.equal((await checks.reportCheck(id, ids.staff, other.slug, 'general', 'manual', true)).delivery, 'already_requested');
+        assert.equal(deliveries.filter(row => row.audience === 'customer' && row.recipient === ids.reported).length, 1);
         await checks.customerAction(scope, ids.reported, manual.id, 'consent');
         const manualCode = await checks.customerAction(scope, ids.reported, manual.id, 'code');
         assert.equal((await checks.attest(ids.otherRep, other.slug, manualCode.code, 'general', 'verified')).status, 'verified');
         const storeKey = (await orgs.credential(ids.rep, profile.slug, 'rotate', true)).token;
         const store = await checks.reportCheck(id, ids.staff, profile.slug, 'example-editor', 'store');
+        assert.equal(store.status, 'awaiting_consent');
         await checks.customerAction(scope, ids.reported, store.id, 'consent');
         const storeCode = await checks.customerAction(scope, ids.reported, store.id, 'code');
         assert.equal((await storeResult(storeKey, { code: storeCode.code, product: 'example-editor', status: 'verified' })).status, 200);
@@ -399,12 +459,19 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(discordLookups.length, beforeListing);
         assert.deepEqual((await checks.reportAffiliations(unrelated, ids.staff)).rows, []);
 
-        const staff = await signedSession(ids.staff);
+        const reviewPath = '/program/report-review/' + id;
+        const staff = await signedSession(ids.staff, reviewPath);
         const subject = await signedSession(ids.reported);
         const stranger = await signedSession(ids.stranger);
-        const reviewResponse = await request('/program/report-review/' + id + '?affiliations=1', { headers: { Cookie: staff.cookie } });
+        const reviewResponse = await request(reviewPath + '?affiliations=1', { headers: { Cookie: staff.cookie } });
         assert.equal(reviewResponse.status, 200);
         assert.match(await reviewResponse.text(), /Store entitlement.*verified/);
+        const missingRole = await request(reviewPath, {
+            method: 'POST', headers: { Cookie: staff.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: staff.csrf, action: 'check-scope', slug: profile.slug, product: 'unmapped-product' })
+        });
+        assert.equal(missingRole.status, 200);
+        assert.match(await missingRole.text(), /No Discord role is mapped for this organization and product scope/);
         assert.equal((await request('/program/report-requests/' + id, { headers: { Cookie: subject.cookie } })).status, 200);
         assert.equal((await request('/program/report-requests/' + id, { headers: { Cookie: stranger.cookie } })).status, 404);
         assert.equal((await request('/program/report-review/' + id, { headers: { Cookie: subject.cookie } })).status, 403);
@@ -412,19 +479,59 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.every(row => row.organization !== other.slug));
         time += DAY + 1;
         assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.every(row => row.status === 'expired'));
-        await checks.invalidate(scope, ids.staff, offered.id, true);
+        await checks.invalidate(scope, ids.staff, legacyRequest, true);
         assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.some(row => row.status === 'revoked'));
 
         const [legacy] = await db.query('SELECT status, reason FROM reports WHERE reportid = ?', [id]);
         assert.deepEqual({ ...legacy }, { status: 0, reason: 'Synthetic report' });
-        const [auditRow] = await db.query('SELECT actor_id, action, product, outcome FROM report_verification_audit ' +
-            'WHERE report_id = ? AND outcome = ?', [id, 'verified']);
-        assert.deepEqual({ ...auditRow }, { actor_id: ids.staff, action: 'customer_check', product: 'general', outcome: 'verified' });
         await db.query('UPDATE reports SET userid = ? WHERE reportid = ?', [ids.stranger, id]);
         await assert.rejects(checks.reportAffiliations(id, ids.staff), { code: 'not_found' });
         await db.query('UPDATE reports SET userid = ?, status = 2 WHERE reportid = ?', [ids.reported, id]);
         await assert.rejects(checks.reportCheck(id, ids.staff, profile.slug), { code: 'report_closed' });
         await checks.customerAction(scope, ids.reported, store.id, 'withdraw');
+    });
+
+    await t.test('staff check a live Discord role on the report subject without creating a consent request', async () => {
+        const { insertId: id } = await db.query('INSERT INTO reports (status, userid, reportedby, reason) VALUES (0, ?, ?, ?)',
+            [ids.reported, ids.customer, 'Live role check fixture']);
+        await checks.linkReport(id);
+        const start = discordLookups.length;
+        const sent = deliveries.length;
+        await assert.rejects(checks.reportCheck(id, ids.rep, profile.slug), { code: 'forbidden' });
+        assert.equal(discordLookups.length, start);
+
+        const mapped = await checks.reportCheck(id, ids.staff, profile.slug, 'example-editor', 'discord', true);
+        assert.equal(mapped.status, 'verified');
+        assert.equal(mapped.checkedAt, time);
+        assert.equal(mapped.path, undefined);
+        assert.deepEqual(discordLookups.at(-1), { guild: ids.guild, roles: [ids.role], user: ids.reported });
+
+        const path = '/program/report-review/' + id;
+        const staff = await signedSession(ids.staff, path);
+        verifyResult = 'not_confirmed';
+        const general = await request(path, {
+            method: 'POST', headers: { Cookie: staff.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: staff.csrf, action: 'check-scope', slug: profile.slug, notify: 'yes' })
+        });
+        assert.equal(general.status, 200);
+        assert.match(await general.text(), /No mapped Discord role was found for the reported user/);
+        assert.deepEqual(discordLookups.at(-1), { guild: ids.guild, roles: [ids.role, ids.role2], user: ids.reported });
+        assert.equal(discordLookups.length, start + 2);
+        assert.equal(deliveries.length, sent);
+        assert.deepEqual(await db.query('SELECT id FROM verifications WHERE report_id = ?', [id]), []);
+        const audit = await db.query('SELECT actor_id, action, product, outcome FROM report_verification_audit WHERE report_id = ? ORDER BY id', [id]);
+        assert.deepEqual(audit.map(row => ({ ...row })), [
+            { actor_id: ids.staff, action: 'customer_check', product: 'example-editor', outcome: 'verified' },
+            { actor_id: ids.staff, action: 'customer_check', product: 'general', outcome: 'not_confirmed' }
+        ]);
+
+        beforeDiscordResult = () => db.query('UPDATE reports SET status = 2 WHERE reportid = ?', [id]);
+        try {
+            await assert.rejects(checks.reportCheck(id, ids.staff, profile.slug, 'example-editor'), { code: 'report_closed' });
+        } finally {
+            beforeDiscordResult = async () => {};
+            verifyResult = 'verified';
+        }
     });
 
     await t.test('store isolation, idempotency, credential revocation, manual fallback, lifecycle and retention', async () => {
@@ -501,7 +608,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal((await orgs.publicList()).affiliates.length, 0);
         await assert.rejects(orgs.status(owner, profile.slug, 'active'), { code: 'organization_removed' });
         for (let pass = 0; pass < 3; pass++) await outbox.deliver();
-        assert.ok(deliveries.some(row => row.recipient === ids.rep && row.message.includes('was removed')));
+        assert.ok(deliveries.some(row => row.recipient === ids.rep && row.message.embeds?.[0].description.includes('was removed')));
         time += 2 * DAY + 1;
         await checks.prune();
         assert.equal((await db.query('SELECT COUNT(*) AS count FROM verifications'))[0].count, 0);
@@ -510,5 +617,174 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal((await db.query('SELECT COUNT(*) AS count FROM appeals WHERE status = 0'))[0].count, 1);
         time += 90 * DAY;
         assert.equal((await get('/api/v1/store/health', foreign)).status, 401);
+    });
+
+    await t.test('private Discord panels cover onboarding, role setup, administration, and report verification', async panelTest => {
+        const dispatch = require('../src/events/interactionCreate');
+        const client = { config, program, user: { id: ids.bot }, guilds: { cache: new Map([
+            [ids.guild, { name: 'Example Studio Discord', roles: { cache: guildRoles } }]
+        ]) } };
+        function harness(actor, guildId = ids.guild, manageGuild = true) {
+            let view;
+            let form;
+            let privateReply;
+            async function dispatchMock(overrides = {}) {
+                await dispatch(client, null, {
+                    user: { id: actor }, guildId, channelId: ids.alerts, memberPermissions: { has: () => manageGuild },
+                    isAutocomplete: () => false, isCommand: () => Boolean(overrides.commandName), isModalSubmit: () => Boolean(overrides.fields),
+                    isFromMessage: () => true, deferReply: async options => assert.equal(options.ephemeral, true),
+                    deferUpdate: async () => {}, editReply: async payload => { view = JSON.parse(JSON.stringify(payload)); },
+                    showModal: async payload => { form = payload.toJSON(); },
+                    reply: async payload => { assert.equal(payload.ephemeral, true); privateReply = JSON.parse(JSON.stringify(payload)); },
+                    ...overrides
+                });
+            }
+            function control(label) {
+                const component = view.components.flatMap(row => row.components).find(item => item.label === label || item.placeholder === label);
+                assert.ok(component, label + ' missing from ' + JSON.stringify(view));
+                return component;
+            }
+            return {
+                get view() { return view; }, get form() { return form; }, get privateReply() { return privateReply; }, control,
+                slash: (commandName, sub, reportId) => dispatchMock({ commandName, options: {
+                    getSubcommand: () => sub, getInteger: () => reportId, getString: () => null
+                } }),
+                component: (customId, values) => dispatchMock({ customId, values }),
+                click: (label, values) => dispatchMock({ customId: control(label).custom_id, values }),
+                submit: values => dispatchMock({ customId: form.custom_id, fields: { getTextInputValue: key => values[key] || '' } })
+            };
+        }
+
+        const admin = harness(owner);
+        const denied = harness(ids.stranger);
+        await denied.slash('organization', 'admin');
+        assert.match(denied.view.embeds[0].description, /Only designated/);
+        await admin.slash('organization', 'admin');
+        await admin.click('Add affiliate');
+        assert.equal(admin.form.components.length, 5);
+        const form = { name: 'A' + ' Long Organization'.repeat(5), website: 'https://panel.example', description: 'Fixture company',
+            representatives: ids.rep, guild: ids.guild };
+        await admin.submit(form);
+        assert.equal(admin.view.embeds[0].title, form.name);
+        assert.ok(admin.view.embeds[0].fields.some(field => field.name === 'Onboarding' && field.value === '1 sent'));
+        const slug = (await orgs.list(owner, { search: form.name })).rows[0].slug;
+        assert.equal((await orgs.inspect(owner, slug, true)).status, 'pending');
+        await admin.click('Edit details');
+        assert.equal(admin.form.components[0].components[0].value, form.name);
+        await admin.submit({ ...form, description: 'Edited fixture company' });
+        assert.equal((await orgs.inspect(owner, slug, true)).description, 'Edited fixture company');
+        await admin.click('Change status or tier', ['activate']);
+        assert.match(admin.view.embeds[0].description, /Enable the saved verification/);
+        assert.equal((await orgs.inspect(owner, slug, true)).status, 'pending');
+        await admin.click('Activate');
+        assert.equal((await orgs.inspect(owner, slug, true)).status, 'active');
+
+        const rep = harness(ids.rep);
+        await rep.slash('organization', 'setup');
+        const firstRoleMenu = rep.control('Select a customer role');
+        assert.deepEqual(firstRoleMenu.options.map(option => option.label), ['Customer', 'Editor customer']);
+        await denied.component(firstRoleMenu.custom_id, [ids.role]);
+        assert.match(denied.privateReply.content, /expired or changed/);
+        await rep.component(firstRoleMenu.custom_id, [ids.guild]);
+        assert.match(rep.privateReply.embeds[0].description, /expired or changed/);
+        await rep.click('Select a customer role', [ids.role]);
+        assert.equal(rep.view.embeds[0].title, 'Discord verification connected');
+        assert.deepEqual((await orgs.inspect(ids.rep, slug)).roles.map(mapping => mapping.role_id), [ids.role]);
+
+        await rep.slash('organization', 'setup');
+        await rep.click('Change role');
+        await rep.click('Select a customer role', [ids.role2]);
+        assert.equal(rep.view.embeds[0].title, 'Confirm role mapping');
+        assert.deepEqual((await orgs.inspect(ids.rep, slug)).roles.map(mapping => mapping.role_id), [ids.role]);
+        const confirmation = rep.control('Confirm').custom_id;
+        await Promise.all([rep.component(confirmation), rep.component(confirmation)]);
+        assert.deepEqual((await orgs.inspect(ids.rep, slug)).roles.map(mapping => mapping.role_id), [ids.role2]);
+        await rep.click('Check connection');
+        assert.match(rep.view.embeds[0].description, /Connected/);
+        await rep.click('Advanced roles');
+        await rep.click('Add product');
+        await rep.submit({ product: 'editor' });
+        await rep.click('Select customer roles', [ids.role, ids.role2]);
+        await rep.click('Review changes');
+        await rep.click('Confirm');
+        assert.deepEqual((await orgs.inspect(ids.rep, slug)).roles.map(mapping => mapping.product), ['editor', 'editor', 'general']);
+
+        const limited = harness(ids.rep, ids.guild, false);
+        await limited.slash('organization', 'setup');
+        assert.match(limited.view.embeds[0].description, /Manage Server/);
+        const elsewhere = harness(ids.rep, ids.role);
+        await elsewhere.slash('organization', 'setup');
+        assert.match(elsewhere.view.embeds[0].description, /open.*organization setup/i);
+        const apiOnly = harness(ids.otherRep);
+        await apiOnly.slash('organization', 'setup');
+        assert.match(apiOnly.view.embeds[0].description, /Use the store integration/);
+        assert.match(apiOnly.control('Store integration').url, /\/program\/integration\//);
+        const expiredClick = rep.control('Check connection').custom_id;
+        // The database fixture clock is independent of the panel clock.
+        const expiration = panelTest.mock.method(Date, 'now', () => new Date().getTime() + 13 * 60 * 1000);
+        try {
+            await rep.component(expiredClick);
+            assert.match(rep.privateReply.content, /expired/);
+        } finally {
+            expiration.mock.restore();
+        }
+
+        const { insertId: report } = await db.query('INSERT INTO reports (status, userid, reportedby, reason) VALUES (0, ?, ?, ?)',
+            [ids.reported, ids.customer, 'Panel fixture']);
+        await checks.linkReport(report);
+        const staff = harness(ids.staff);
+        await denied.component('ptd:report:' + report);
+        assert.match(denied.view.embeds[0].description, /Only PTD moderation staff/);
+        await staff.component('ptd:report:' + report);
+        await staff.click('View verified affiliations');
+        assert.match(staff.view.embeds[0].description, /no relevant authorized relationships/);
+        const attestation = await checks.reportCheck(report, ids.staff, other.slug, 'general', 'manual');
+        await checks.customerAction(report, ids.reported, attestation.id, 'consent');
+        const authorizedCode = await checks.customerAction(report, ids.reported, attestation.id, 'code');
+        await checks.attest(ids.otherRep, other.slug, authorizedCode.code, 'general', 'verified');
+        const beforeAffiliations = discordLookups.length;
+        await staff.click('Back');
+        await staff.click('View verified affiliations');
+        assert.match(staff.view.embeds[0].description, /Verified.*Representative attestation/);
+        assert.equal(discordLookups.length, beforeAffiliations);
+        await staff.click('Back');
+        await staff.click('Check organization');
+        await staff.click('Choose an organization', [slug]);
+        await staff.click('Choose a product scope', ['editor']);
+        await staff.click('Check Discord role');
+        assert.match(staff.view.embeds[0].description, /Verified.*Discord customer role/);
+        assert.deepEqual(discordLookups.at(-1), { guild: ids.guild, roles: [ids.role, ids.role2], user: ids.reported });
+        verifyResult = 'unavailable';
+        await staff.click('Refresh check');
+        assert.match(staff.view.embeds[0].description, /Unavailable/);
+        verifyResult = 'verified';
+
+        for (let i = 0; i < 10; i++) {
+            await orgs.register(owner, { ...other, slug: 'page-fixture-' + i, name: 'Page fixture ' + i, representatives: ids.rep, listed: false });
+        }
+        await elsewhere.slash('organization', 'setup');
+        assert.equal(elsewhere.control('Choose an organization').options.length, 10);
+        await elsewhere.click('Next');
+        assert.equal(elsewhere.control('Choose an organization').options.length, 1);
+        await admin.click('Back to list');
+        assert.equal(admin.control('Choose an organization').options.length, 10);
+        await admin.click('Next');
+        assert.ok(admin.control('Choose an organization').options.length > 0);
+        await admin.click('Previous');
+        await admin.click('Choose an organization', [slug]);
+        for (const [action, confirm, prop, value] of [
+            ['promote', 'Promote to partner', 'tier', 'partner'], ['demote', 'Demote to affiliate', 'tier', 'affiliate'],
+            ['suspend', 'Suspend', 'status', 'suspended'], ['activate', 'Activate', 'status', 'active']
+        ]) {
+            await admin.click('Change status or tier', [action]);
+            await admin.click(confirm);
+            assert.equal((await orgs.inspect(owner, slug, true))[prop], value);
+        }
+        time += 61000;
+        await admin.click('Resend onboarding');
+        assert.equal(admin.view.embeds[0].fields.find(field => field.name === 'Onboarding').value, '1 sent');
+        await admin.click('Change status or tier', ['remove']);
+        await admin.click('Remove');
+        assert.equal((await orgs.inspect(owner, slug, true)).status, 'removed');
     });
 });

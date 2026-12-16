@@ -77,9 +77,8 @@ function privateHeaders(req, res, next) {
     return next();
 }
 
-function website(app, client) {
-    const { orgs, checks, settings } = client.program;
-    const config = client.config;
+function website(config, { orgs, checks, settings }) {
+    const app = express.Router();
     const router = express.Router();
 
     app.get('/partners', async (req, res) => {
@@ -105,15 +104,14 @@ function website(app, client) {
     router.use(privateHeaders);
     router.get('/guide', (req, res) => res.render('program/guide', { config, support: settings.support }));
     router.use((req, res, next) => {
-        if (!req.secure) return next(new ProgramError(403, 'https_required', 'Open this page over HTTPS.'));
         if (req.isAuthenticated() && isDiscordId(req.user?.id)) {
             res.locals.csrf = req.session.programCsrf ||= randomBytes(32).toString('hex');
             res.locals.config = config;
             return next();
         }
         if (req.method !== 'GET') return next(new ProgramError(401, 'login_required', 'Sign in with Discord and try again.'));
-        req.session.loginRef = req.originalUrl;
-        return res.redirect('/program/auth/discord');
+        req.session.programReturnTo = '/program' + req.url;
+        return res.redirect('/auth/discord');
     });
     router.use(express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 24, inflate: false }));
     router.use((req, res, next) => {
@@ -217,7 +215,7 @@ function website(app, client) {
             const { action, slug, product, source, id } = req.body;
             if (audience === 'staff') {
                 if (action === 'check-scope') {
-                    const result = await checks.reportCheck(reportId, actor, slug, product || 'general', source || undefined,
+                    const result = await checks.reportCheck(reportId, actor, slug, product || 'general', source || 'discord',
                         req.body.notify === 'yes');
                     return renderCase(req, res, actor, result);
                 }
@@ -240,6 +238,7 @@ function website(app, client) {
     router.use((req, res, next) => next(new ProgramError(404, 'not_found', 'Program page not found.')));
     router.use((error, req, res, next) => fail(error, res, false, config));
     app.use('/program', router);
+    return app;
 }
 
 module.exports = { api, website };
