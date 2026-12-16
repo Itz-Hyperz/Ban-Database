@@ -1,5 +1,5 @@
 const { MessageEmbed, Permissions, Util } = require('discord.js');
-const { ProgramError, tiers, statuses, sources, requireValue } = require('./validation');
+const { ProgramError, tiers, statuses, requireValue } = require('./validation');
 const { sourceNames, explanations } = require('./report-verification');
 
 const option = (name, description, type = 'STRING', required = false, extra = {}) =>
@@ -173,14 +173,17 @@ const organizationCommand = {
                 slug(false), product, option('roles', 'Comma-separated role IDs for the product', 'STRING', false, { maxLength: 210 }),
                 option('clear', 'Remove this product’s Discord mapping', 'BOOLEAN'), confirm
             ]),
-            sub('test-verification', 'Check whether PTD can read mapped roles and its own guild membership', [slug(false), product])
+            sub('test-verification', 'Test saved Discord role mappings and bot access', [
+                slug(false), { ...product, description: 'Product slug. Omit to test all saved role mappings.' }
+            ])
         ]
     },
     autocomplete: autocomplete(undefined),
     run(client, con, interaction) {
         return handle(client, interaction, async (orgs, actor, options, id) => {
             const context = { guildId: interaction.guildId, manageGuild: interaction.memberPermissions?.has(Permissions.FLAGS.MANAGE_GUILD) === true };
-            const scope = options.getString('product') ?? 'general';
+            const selectedProduct = options.getString('product') ?? undefined;
+            const scope = selectedProduct ?? 'general';
             switch (options.getSubcommand()) {
                 case 'status':
                     return updated(await orgs.status(actor, id, options.getString('status'), options.getBoolean('confirm'),
@@ -198,22 +201,26 @@ const organizationCommand = {
                     return { ...describe(client, org), content: 'Use `/organization setup-discord` and `/organization test-verification` in the approved server. ' +
                         'Store setup: <' + client.program.settings.origin + '/program/integration/' + org.slug + '>' };
                 }
-                case 'setup-discord':
-                    return updated(await orgs.roles(actor, id, context, scope, options.getRole('role').id, options.getBoolean('confirm')),
-                        'Role mapped. Run `/organization test-verification` for this product.');
+                case 'setup-discord': {
+                    const changed = await orgs.roles(actor, id, context, scope, options.getRole('role').id, options.getBoolean('confirm'));
+                    return 'Customer role ' + (changed ? 'saved' : 'already saved') + ' for `' + scope + '` on `' + id + '`. ' +
+                        'Run `/organization test-verification slug:' + id + ' product:' + scope + '` to test it.';
+                }
                 case 'customer-roles': {
                     const roles = options.getString('roles');
                     const clear = options.getBoolean('clear');
                     requireValue(!clear || roles === null, 'Choose either replacement roles or clear.');
                     if (!clear && roles === null) {
                         const org = await orgs.inspect(actor, id);
-                        return clipped(roleList(org.roles.filter(row => row.product === scope))) || 'No roles are mapped for this product.';
+                        const mappings = selectedProduct ? org.roles.filter(row => row.product === scope) : org.roles;
+                        return clipped(roleList(mappings)) || (selectedProduct ? 'No roles are mapped for `' + scope + '`.' :
+                            'No Discord customer roles are mapped for this organization.');
                     }
                     return updated(await orgs.roles(actor, id, context, scope, clear ? '' : roles, options.getBoolean('confirm')),
                         'Role mappings updated. Run `/organization test-verification` for this product.');
                 }
                 case 'test-verification':
-                    return (await orgs.testDiscord(actor, id, context, scope)).message;
+                    return (await orgs.testDiscord(actor, id, context, selectedProduct)).message;
                 default:
                     return 'Choose a supported setup command.';
             }
@@ -227,23 +234,20 @@ function customerSummary(row) {
         ? '\nChecked <t:' + Math.floor(row.verifiedAt / 1000) + ':f> · Fresh until <t:' + Math.floor(row.freshUntil / 1000) + ':f>'
         : row.requestedAt ? '\nRequested <t:' + Math.floor(row.requestedAt / 1000) + ':f>' : '';
     return '**' + safe(row.name) + '** (' + row.tier + ') · `' + row.product + '`\n**' + row.status.replaceAll('_', ' ') + '** · ' +
-        indicator + '. ' + explanations[row.status] + times;
+        indicator + '. ' + (row.message || explanations[row.status]) + times;
 }
 
 const caseOption = option('case', 'ID of the open report', 'INTEGER', true, { minValue: 1, maxValue: 2147483647 });
 const customerCommand = {
     program: true,
     info: {
-        name: 'customer', description: 'Privately review customer verification for a PTD report', dmPermission: false,
+        name: 'customer', description: 'Check a reported user’s Discord customer role', dmPermission: false,
         options: [
-            sub('check', 'Check or request verification for a reported user', [
+            sub('check', 'Check the reported user against one organization’s Discord role mapping', [
                 caseOption,
                 option('organization', 'Active affiliate or partner slug', 'STRING', true, { autocomplete: true, maxLength: 48 }),
-                product, select('source', 'Specific evidence source to check', sources),
+                product,
                 option('notify', 'Send the reported user a private authorization link if needed', 'BOOLEAN')
-            ]),
-            sub('affiliations', 'List relevant authorized customer relationships for a report', [
-                caseOption, option('page', 'Page number', 'INTEGER', false, { minValue: 1, maxValue: 9999 })
             ])
         ]
     },
@@ -261,27 +265,21 @@ const customerCommand = {
     },
     run(client, con, interaction) {
         return handle(client, interaction, async (orgs, actor, options) => {
+            if (options.getSubcommand() !== 'check') return 'Use `/customer check` to check a reported user’s Discord customer role.';
             const id = options.getInteger('case', true);
             const { checks, settings } = client.program;
             const embed = new MessageEmbed().setColor(client.config.themeColor).setTitle('Customer verification for report #' + id)
                 .setURL(settings.origin + '/program/report-review/' + id);
-            if (options.getSubcommand() === 'affiliations') {
-                const { rows, page, more } = await checks.reportAffiliations(id, actor, options.getInteger('page') ?? undefined);
-                embed.setDescription(rows.map(customerSummary).join('\n\n') ||
-                    'PTD has no relevant authorized relationships for this report. The customer’s purchase history is unknown.');
-                embed.setFooter({ text: 'Page ' + page + (more ? ' · Next page ' + (page + 1) : '') });
-            } else {
-                const row = await checks.reportCheck(id, actor, options.getString('organization', true),
-                    options.getString('product') ?? undefined, options.getString('source') ?? undefined, options.getBoolean('notify'));
-                embed.setDescription(customerSummary(row));
-                if (row.path) {
-                    const delivery = {
-                        sent: 'A private Discord invitation was sent.',
-                        failed: 'Discord delivery failed. Share the authorization link privately.',
-                        already_requested: 'An invitation was already requested. Share the authorization link privately if needed.'
-                    }[row.delivery] || 'Share the authorization link privately with the reported user.';
-                    embed.addFields({ name: 'Customer authorization', value: delivery + '\n<' + settings.origin + row.path + '>' });
-                }
+            const row = await checks.reportCheck(id, actor, options.getString('organization', true),
+                options.getString('product') ?? undefined, 'discord', options.getBoolean('notify'));
+            embed.setDescription(customerSummary(row));
+            if (row.path) {
+                const delivery = {
+                    sent: 'A private Discord invitation was sent.',
+                    failed: 'Discord delivery failed. Share the authorization link privately.',
+                    already_requested: 'An invitation was already requested. Share the authorization link privately if needed.'
+                }[row.delivery] || 'Share the authorization link privately with the reported user.';
+                embed.addFields({ name: 'Customer authorization', value: delivery + '\n<' + settings.origin + row.path + '>' });
             }
             return { embeds: [embed] };
         });

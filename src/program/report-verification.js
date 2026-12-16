@@ -113,6 +113,10 @@ function reportVerification({ db, orgs, discord, settings, now, reportAccess, cr
             const result = live ? view(live.record, live.org) : {
                 organization: org.slug, name: org.name, tier: org.tier, product, source: selected, status: 'unavailable'
             };
+            if (!live && selected === 'discord') {
+                result.message = org.guild_id ? 'No Discord role is mapped for this organization and product scope.' :
+                    'This organization has no approved Discord server.';
+            }
             await audit(query, id, actor, 'customer_check', org, product, result.status);
             return result;
         });

@@ -306,12 +306,19 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         });
     }
 
-    async function testDiscord(actor, slug, context, product = 'general') {
+    async function testDiscord(actor, slug, context, product) {
         const org = await bySlug(db.query, slug);
         await guildSetup(db.query, org, actor, context);
-        const roles = await db.query('SELECT role_id FROM discord_roles WHERE organization_id = ? AND product = ?',
-            [org.id, identifier(product, 'product slug')]);
-        return discord.health(org.guild_id, roles.map(row => row.role_id));
+        const scope = product === undefined ? null : identifier(product, 'product slug');
+        const roles = await db.query('SELECT product, role_id FROM discord_roles WHERE organization_id = ? ORDER BY product, role_id', [org.id]);
+        if (!roles.length) return { ok: false, message: 'No Discord customer roles are mapped for this organization. Run `/organization setup-discord` first.' };
+
+        const selected = scope ? roles.filter(row => row.product === scope) : roles;
+        const scopes = mappings => [...new Set(mappings.map(row => row.product))].map(value => '`' + value + '`').join(', ');
+        if (!selected.length) return { ok: false, message: 'No Discord roles are mapped for `' + scope + '`. Saved scopes: ' + scopes(roles) + '.' };
+
+        const result = await discord.health(org.guild_id, [...new Set(selected.map(row => row.role_id))]);
+        return { ...result, message: result.message + ' Tested scopes: ' + scopes(selected) + '.' };
     }
 
     async function credential(actor, slug, action, confirm) {

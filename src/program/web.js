@@ -215,7 +215,7 @@ function website(config, { orgs, checks, settings }) {
             const { action, slug, product, source, id } = req.body;
             if (audience === 'staff') {
                 if (action === 'check-scope') {
-                    const result = await checks.reportCheck(reportId, actor, slug, product || 'general', source || undefined,
+                    const result = await checks.reportCheck(reportId, actor, slug, product || 'general', source || 'discord',
                         req.body.notify === 'yes');
                     return renderCase(req, res, actor, result);
                 }

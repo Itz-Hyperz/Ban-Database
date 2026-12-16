@@ -1,6 +1,6 @@
 <h3><%= row.name %> · <%= row.tier %> · <%= row.product %></h3>
 <p><%= sourceNames[row.source] || 'No source available' %> · <strong><%= row.status.replaceAll('_', ' ') %></strong></p>
-<p><%= explanations[row.status] %></p>
+<p><%= row.message || explanations[row.status] %></p>
 <% if (row.requestedAt || row.verifiedAt) { %>
     <p>Requested <%= new Date(row.requestedAt).toISOString() %>
         <% if (row.verifiedAt) { %> · Checked <%= new Date(row.verifiedAt).toISOString() %><% } %>

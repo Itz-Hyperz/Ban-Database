@@ -294,8 +294,15 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await assert.rejects(orgs.roles(ids.rep, profile.slug, { ...approvedContext, guildId: ids.role }, 'general', ids.role), { code: 'wrong_guild' });
         await assert.rejects(orgs.roles(ids.otherRep, profile.slug, approvedContext, 'general', ids.role), { code: 'forbidden' });
         await assert.rejects(orgs.roles(ids.rep, profile.slug, approvedContext, 'general', ids.guild), { code: 'discord_unavailable' });
-        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'general', [ids.role, ids.role2].join(',')), true);
         assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'example-editor', ids.role), true);
+        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'example-editor', ids.role), false);
+        const productOnly = await orgs.testDiscord(ids.rep, profile.slug, approvedContext);
+        assert.equal(productOnly.ok, true);
+        assert.match(productOnly.message, /Tested scopes: `example-editor`/);
+        const unmappedGeneral = await orgs.testDiscord(ids.rep, profile.slug, approvedContext, 'general');
+        assert.equal(unmappedGeneral.ok, false);
+        assert.match(unmappedGeneral.message, /No Discord roles are mapped for `general`\. Saved scopes: `example-editor`/);
+        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'general', [ids.role, ids.role2].join(',')), true);
         await assert.rejects(orgs.roles(ids.rep, profile.slug, approvedContext, 'general', ''), { code: 'invalid_input' });
         assert.equal((await orgs.testDiscord(ids.rep, profile.slug, approvedContext)).ok, true);
         assert.equal((await orgs.list(owner, { integration: 'discord' })).rows.length, 1);
@@ -409,6 +416,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.deepEqual((await checks.reportAffiliations(id, ids.staff)).rows, []);
 
         const beforeConsent = discordLookups.length;
+        const unmapped = await checks.reportCheck(id, ids.staff, profile.slug, 'unmapped-product', 'discord');
+        assert.equal(unmapped.status, 'unavailable');
+        assert.match(unmapped.message, /No Discord role is mapped/);
+        assert.equal(unmapped.path, undefined);
         const offered = await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true);
         assert.equal(offered.status, 'awaiting_consent');
         assert.equal(offered.delivery, 'sent');
@@ -444,12 +455,19 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(discordLookups.length, beforeListing);
         assert.deepEqual((await checks.reportAffiliations(unrelated, ids.staff)).rows, []);
 
-        const staff = await signedSession(ids.staff);
+        const reviewPath = '/program/report-review/' + id;
+        const staff = await signedSession(ids.staff, reviewPath);
         const subject = await signedSession(ids.reported);
         const stranger = await signedSession(ids.stranger);
-        const reviewResponse = await request('/program/report-review/' + id + '?affiliations=1', { headers: { Cookie: staff.cookie } });
+        const reviewResponse = await request(reviewPath + '?affiliations=1', { headers: { Cookie: staff.cookie } });
         assert.equal(reviewResponse.status, 200);
         assert.match(await reviewResponse.text(), /Store entitlement.*verified/);
+        const missingRole = await request(reviewPath, {
+            method: 'POST', headers: { Cookie: staff.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: staff.csrf, action: 'check-scope', slug: profile.slug, product: 'unmapped-product' })
+        });
+        assert.equal(missingRole.status, 200);
+        assert.match(await missingRole.text(), /No Discord role is mapped for this organization and product scope/);
         assert.equal((await request('/program/report-requests/' + id, { headers: { Cookie: subject.cookie } })).status, 200);
         assert.equal((await request('/program/report-requests/' + id, { headers: { Cookie: stranger.cookie } })).status, 404);
         assert.equal((await request('/program/report-review/' + id, { headers: { Cookie: subject.cookie } })).status, 403);

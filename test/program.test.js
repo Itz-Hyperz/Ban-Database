@@ -80,7 +80,7 @@ test('program slash schemas serialize through Discord.js 13', () => {
         }
         assert.equal(command.info.dmPermission, false);
         if (name === 'partner') assert.ok(!transformed.some(option => option.name === 'add'));
-        if (name === 'customer') assert.deepEqual(transformed.map(option => option.name), ['check', 'affiliations']);
+        if (name === 'customer') assert.deepEqual(transformed.map(option => option.name), ['check']);
     }
 });
 
@@ -162,8 +162,9 @@ test('report posting adds a staff review link without waiting for verification s
     for (const [index, id] of [21, 22].entries()) {
         const uploaded = messages[index + 1];
         assert.equal(uploaded.components[0].components[0].customId, 'acceptReport');
+        assert.equal(uploaded.components[1].components.length, 1);
+        assert.equal(uploaded.components[1].components[0].label, 'Check customer role');
         assert.ok(uploaded.components[1].components[0].url.endsWith('/program/report-review/' + id + '#check-customer'));
-        assert.ok(uploaded.components[1].components[1].url.endsWith('/program/report-review/' + id + '?affiliations=1#affiliations'));
     }
     assert.deepEqual(calls, [21, 22]);
     finish();
@@ -179,18 +180,17 @@ test('customer command responses are ephemeral', async () => {
         deferReply: async value => { deferred.push(value); },
         editReply: async value => { replies.push(value); }
     };
-    await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' },
-        checks: { reportAffiliations: async () => ({ rows: [], page: 1, more: false }) } } }, null, interaction);
+    await command.run({ program: {} }, null, interaction);
     assert.deepEqual(deferred, [{ ephemeral: true }]);
-    assert.match(replies[0].embeds[0].description, /purchase history is unknown/);
+    assert.match(replies[0].content, /Use `\/customer check`/);
     assert.deepEqual(replies[0].allowedMentions.parse, []);
     interaction.options.getSubcommand = () => 'check';
-    interaction.options.getString = name => ({ organization: 'example-studio', product: 'example-editor', source: 'store' })[name] ?? null;
+    interaction.options.getString = name => ({ organization: 'example-studio', product: 'example-editor' })[name] ?? null;
     interaction.options.getBoolean = () => true;
     await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' }, checks: {
         reportCheck: async (...args) => {
-            assert.deepEqual(args, [21, botId, 'example-studio', 'example-editor', 'store', true]);
-            return { name: 'Example Studio', tier: 'affiliate', product: 'example-editor', source: 'store',
+            assert.deepEqual(args, [21, botId, 'example-studio', 'example-editor', 'discord', true]);
+            return { name: 'Example Studio', tier: 'affiliate', product: 'example-editor', source: 'discord',
                 status: 'awaiting_consent', path: '/program/report-requests/21' };
         }
     } } }, null, interaction);

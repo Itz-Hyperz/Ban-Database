@@ -5,8 +5,7 @@ async function deliverReport(client, channel, embed, buttons) {
 
     const review = client.program.settings.origin + '/program/report-review/' + id;
     const verification = new client.discord.MessageActionRow().addComponents(
-        new client.discord.MessageButton().setStyle('LINK').setLabel('Check customer status').setURL(review + '#check-customer'),
-        new client.discord.MessageButton().setStyle('LINK').setLabel('Authorized customer affiliations').setURL(review + '?affiliations=1#affiliations')
+        new client.discord.MessageButton().setStyle('LINK').setLabel('Check customer role').setURL(review + '#check-customer')
     );
     const message = await channel.send({ embeds: [embed], components: [buttons, verification] });
     // Report delivery succeeds independently of optional verification storage.
