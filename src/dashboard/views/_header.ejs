@@ -48,6 +48,11 @@
           <li class="nav-item">
             <a class="nav-link" href="/search">Search</a>
           </li>
+          <% if (typeof programEnabled !== 'undefined' && programEnabled) { %>
+          <li class="nav-item">
+            <a class="nav-link" href="/partners">Affiliates &amp; partners</a>
+          </li>
+          <% } %>
           <li class="nav-item">
             <a class="nav-link" href="https://boss.software/discord" target="_blank">Discord</a>
           </li>

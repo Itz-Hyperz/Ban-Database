@@ -49,6 +49,7 @@ module.exports = async(client, con, ready) => {
     const commands = readdirSync(join(__dirname, `../`, `commands/slash`));
     for (let command of commands) {
         let cmd = require(`../commands/slash/${command}`);
+        if (cmd.program && !client.program) continue;
         if (cmd.info.name) {
             client.application?.commands.create(cmd.info).catch(e => {
                 console.log(e)

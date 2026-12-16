@@ -1,0 +1,333 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+const { createHmac, randomBytes } = require('node:crypto');
+const mysql = require('mysql');
+const express = require('express');
+const createDb = require('../src/program/database');
+const organizations = require('../src/program/organizations');
+const verification = require('../src/program/verification');
+const { notifications } = require('../src/program/notifications');
+const { readSettings } = require('../src/program');
+const { DAY } = require('../src/program/validation');
+const { submitFixture } = require('../examples/store-fixture');
+
+const ids = {
+    owner: '200000000000000101', staff: '200000000000000102', rep: '200000000000000103',
+    otherRep: '200000000000000104', customer: '200000000000000105', stranger: '200000000000000106',
+    guild: '200000000000000107', role: '200000000000000108', bot: '200000000000000109',
+    role2: '200000000000000110', alerts: '200000000000000111'
+};
+const config = {
+    ...require('../config'), botOwners: [ids.owner],
+    website: { ...require('../config').website, domain: 'https://ptd.example', oauthId: ids.bot, oauthToken: 'dummy' }
+};
+const settings = readSettings(config, {
+    PTD_PROGRAM_ENABLED: '1', PTD_SESSION_SECRET: 'integration-test-only-session-secret',
+    PTD_PROGRAM_SUPPORT_URL: 'https://ptd.example/support', PTD_PROGRAM_OWNER_CHANNEL: ids.alerts,
+    PTD_PROGRAM_LOGO_ORIGINS: 'https://images.example', PTD_PROGRAM_RETENTION_DAYS: '2'
+});
+
+const profile = {
+    slug: 'example-studio', tier: 'affiliate', name: 'Example Studio 🎮', guild: ids.guild, representatives: ids.rep,
+    website: 'https://studio.example', logo: 'https://images.example/studio.webp',
+    description: 'Game tools & <testing>', listed: true
+};
+const other = {
+    ...profile, slug: 'other-studio', tier: 'partner', name: 'Other Studio', guild: '', representatives: ids.otherRep,
+    website: 'https://other.example', logo: ''
+};
+const approvedContext = { guildId: ids.guild, manageGuild: true };
+const appeal = 1;
+const owner = ids.owner;
+const definition = file => readFileSync(resolve(__dirname, '..', file), 'utf8');
+
+test('program end-to-end with MySQL-compatible database, Discord stubs, and synthetic store and customer data', {
+    skip: process.env.PTD_TEST_DB_PORT ? false : 'Configure PTD_TEST_DB_PORT to run the database and web integration suite.'
+}, async t => {
+    const database = 'ptd_test_' + randomBytes(8).toString('hex');
+    const sql = {
+        host: '127.0.0.1', port: Number(process.env.PTD_TEST_DB_PORT), user: process.env.PTD_TEST_DB_USER || 'root',
+        password: process.env.PTD_TEST_DB_PASSWORD || '', charset: 'UTF8MB4_UNICODE_CI'
+    };
+    const root = mysql.createPool({ ...sql, multipleStatements: true });
+    const pool = mysql.createPool({ ...sql, database, connectionLimit: 8 });
+    const rootDb = createDb(root);
+    const db = createDb(pool);
+    let server;
+    t.after(async () => {
+        if (server) {
+            server.closeAllConnections?.();
+            await new Promise(resolve => server.close(resolve));
+        }
+        await new Promise(resolve => pool.end(resolve));
+        await rootDb.query('DROP DATABASE IF EXISTS ??', [database]);
+        await new Promise(resolve => root.end(resolve));
+    });
+    await rootDb.query(definition('install.sql').replace(/\bbandb\b/g, database));
+    await db.query('INSERT INTO staff (userid) VALUES (?)', [ids.staff]);
+    await db.query('INSERT INTO appeals (userid, reason, status) VALUES (?, ?, 0)', [ids.customer, 'Fixture appeal']);
+    await db.query('INSERT INTO bannedusers (userid, active) VALUES (?, TRUE)', [ids.customer]);
+    const migration = definition('migrations/001-affiliate-partner-program.sql');
+    await rootDb.query('USE ??; ' + migration, [database]);
+    await rootDb.query('USE ??; ' + migration, [database]);
+    assert.equal((await db.query('SELECT COUNT(*) AS count FROM bannedusers'))[0].count, 1);
+
+    const deliveries = [];
+    let dmBlocked = true;
+    let time = Date.now();
+    let verifyResult = 'verified';
+    let beforeDiscordResult = async () => {};
+    const now = () => time;
+    const discord = {
+        health: async (guild, roles) => {
+            const ok = guild === ids.guild && roles.length > 0 && roles.every(role => [ids.role, ids.role2].includes(role));
+            return { ok, message: ok ? 'Discord ready' : 'Discord role unavailable' };
+        },
+        verify: async (guild, roles, user) => {
+            assert.equal(guild, ids.guild);
+            assert.equal(user, ids.customer);
+            assert.ok(roles.includes(ids.role));
+            await beforeDiscordResult();
+            return verifyResult;
+        },
+        notify: async (audience, recipient, message) => {
+            if (recipient === ids.rep && dmBlocked) throw Object.assign(new Error('DM fixture blocked'), { code: 50007 });
+            deliveries.push({ audience, recipient, message });
+        }
+    };
+    const orgs = organizations(db, discord, settings, config.botOwners, now);
+    const checks = verification(db, orgs, discord, settings, now);
+    const outbox = notifications(db, orgs, discord, settings, config.botOwners, () => ids.bot, now);
+    const app = express();
+    await require('../src/dashboard/routing')({ config, program: { db, settings, orgs, checks } }, pool, app);
+    server = await new Promise(resolve => {
+        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const request = (path, options = {}) => fetch(origin + path, {
+        ...options, headers: { 'X-Forwarded-Proto': 'https', ...options.headers }, redirect: 'manual'
+    });
+    const get = (path, token) => request(path, { headers: { Authorization: 'Bearer ' + token } });
+    const storeResult = (token, body) => request('/api/v1/store/results', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    async function signedSession(actor) {
+        const sid = randomBytes(24).toString('base64url');
+        const signature = createHmac('sha256', settings.sessionSecret).update(sid).digest('base64').replace(/=+$/, '');
+        const csrf = randomBytes(32).toString('hex');
+        const expires = Date.now() + DAY;
+        const session = { cookie: { secure: true, originalMaxAge: DAY, expires: new Date(expires) }, passport: { user: { id: actor } },
+            programCsrf: csrf };
+        await db.query('INSERT INTO ptd_web_sessions (sid, data, expires_at) VALUES (?, ?, ?)', [sid, JSON.stringify(session), expires]);
+        return { csrf, cookie: 'connect.sid=' + encodeURIComponent('s:' + sid + '.' + signature) };
+    }
+    async function proof(source, product = 'general') {
+        const id = await checks.create(appeal, ids.staff, 'staff', profile.slug, product, source);
+        await checks.customerAction(appeal, ids.customer, id, 'consent');
+        return { id, ...(await checks.customerAction(appeal, ids.customer, id, 'code')) };
+    }
+
+    await t.test('registration, access controls, notification recovery, public fields, and tier changes', async () => {
+        await assert.rejects(orgs.register(ids.staff, profile), { code: 'forbidden' });
+        await assert.rejects(orgs.list(ids.rep), { code: 'forbidden' });
+        assert.equal(await orgs.register(owner, profile), profile.slug);
+        assert.equal(await orgs.register(owner, other), other.slug);
+        await assert.rejects(orgs.register(owner, profile), { code: 'duplicate_organization' });
+        await assert.rejects(orgs.register(owner, { ...profile, slug: 'duplicate-guild', name: 'Another Studio' }), { code: 'duplicate_organization' });
+        await assert.rejects(orgs.edit(owner, profile.slug, { logo: 'https://unapproved.example/logo.png' }), { code: 'invalid_input' });
+        await assert.rejects(orgs.status(ids.rep, profile.slug, 'active'), { code: 'forbidden' });
+        await assert.rejects(orgs.inspect(ids.otherRep, profile.slug), { code: 'forbidden' });
+        const list = await orgs.list(owner, { tier: 'affiliate', status: 'pending', integration: 'unconfigured', search: 'example' });
+        assert.equal(list.rows[0].slug, profile.slug);
+        assert.equal((await orgs.publicList()).affiliates.length, 0);
+        await Promise.all([outbox.deliver(), outbox.deliver()]);
+        assert.equal(deliveries.filter(row => row.audience === 'owner').length, 2);
+        assert.equal(deliveries.filter(row => row.audience === 'owner_channel').length, 2);
+        const failed = (await orgs.inspect(owner, profile.slug, true)).deliveries.find(row => row.destination === ids.rep);
+        assert.equal(failed.failure, 'dm_disabled');
+        assert.equal(await orgs.resend(owner, profile.slug), false);
+        time += 61000;
+        dmBlocked = false;
+        assert.equal(await orgs.resend(owner, profile.slug), true);
+        assert.equal(await orgs.resend(owner, profile.slug), false);
+        await outbox.deliver();
+        const onboarding = deliveries.find(row => row.recipient === ids.rep);
+        assert.match(onboarding.message, /Affiliate.*Program/);
+        assert.match(onboarding.message, /\/organization setup-discord/);
+        assert.match(onboarding.message, /\/organization test-verification/);
+        assert.match(onboarding.message, /ptd\.example\/support/);
+        assert.equal(await orgs.status(owner, profile.slug, 'active'), true);
+        assert.equal(await orgs.status(owner, profile.slug, 'active'), false);
+        await orgs.status(owner, other.slug, 'active');
+        assert.equal(await orgs.edit(owner, profile.slug, { description: profile.description }), false);
+        const [{ name, ...publicFields }] = (await orgs.publicList()).affiliates;
+        assert.equal(name, profile.name);
+        assert.deepEqual(Object.keys(publicFields), ['tier', 'website', 'logo', 'description']);
+        const html = await (await request('/partners')).text();
+        assert.match(html, /PTD Partner/);
+        assert.match(html, /PTD Affiliate/);
+        assert.match(html, /Game tools &amp; &lt;testing&gt;/);
+        assert.ok(!html.includes(ids.rep) && !html.includes(ids.guild));
+        const original = await orgs.inspect(owner, profile.slug, true);
+        assert.equal(await orgs.tier(owner, profile.slug, 'partner', 'Fixture promotion'), true);
+        assert.equal((await orgs.publicList()).partners.length, 2);
+        assert.equal(await orgs.tier(owner, profile.slug, 'affiliate'), true);
+        const updated = await orgs.inspect(owner, profile.slug, true);
+        assert.equal(updated.id, original.id);
+        assert.equal(updated.changes.filter(row => row.action === 'tier_changed').length, 2);
+        await outbox.deliver();
+        assert.equal(deliveries.filter(row => row.recipient === ids.rep && row.message.includes('changed tier')).length, 2);
+    });
+
+    await t.test('Discord setup, appeal ownership, consent, freshness and correction', async () => {
+        await assert.rejects(orgs.roles(ids.rep, profile.slug, { ...approvedContext, manageGuild: false }, 'general', ids.role), { code: 'wrong_guild' });
+        await assert.rejects(orgs.roles(ids.rep, profile.slug, { ...approvedContext, guildId: ids.role }, 'general', ids.role), { code: 'wrong_guild' });
+        await assert.rejects(orgs.roles(ids.otherRep, profile.slug, approvedContext, 'general', ids.role), { code: 'forbidden' });
+        await assert.rejects(orgs.roles(ids.rep, profile.slug, approvedContext, 'general', ids.guild), { code: 'discord_unavailable' });
+        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'general', [ids.role, ids.role2].join(',')), true);
+        assert.equal(await orgs.roles(ids.rep, profile.slug, approvedContext, 'example-editor', ids.role), true);
+        await assert.rejects(orgs.roles(ids.rep, profile.slug, approvedContext, 'general', ''), { code: 'invalid_input' });
+        assert.equal((await orgs.testDiscord(ids.rep, profile.slug, approvedContext)).ok, true);
+        assert.equal((await orgs.list(owner, { integration: 'discord' })).rows.length, 1);
+        await assert.rejects(checks.requests(appeal, ids.stranger, 'customer'), { code: 'not_found' });
+        await assert.rejects(checks.requests(appeal, ids.rep, 'staff'), { code: 'forbidden' });
+        const id = await checks.create(appeal, ids.customer, 'customer', profile.slug, 'general', 'discord');
+        assert.equal(await checks.create(appeal, ids.staff, 'staff', profile.slug, 'general', 'discord'), id);
+        await assert.rejects(checks.discordCheck(appeal, ids.staff, id), { code: 'request_inactive' });
+        await assert.rejects(checks.customerAction(appeal, ids.stranger, id, 'consent'), { code: 'not_found' });
+        await checks.customerAction(appeal, ids.customer, id, 'consent');
+        assert.equal((await checks.discordCheck(appeal, ids.staff, id)).status, 'verified');
+        await assert.rejects(checks.invalidate(appeal, ids.staff, id, false), { code: 'invalid_input' });
+        await checks.invalidate(appeal, ids.staff, id, true);
+        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows[0].status, 'revoked');
+        time += 1;
+        const race = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'example-editor', 'discord');
+        await checks.customerAction(appeal, ids.customer, race, 'consent');
+        beforeDiscordResult = async () => checks.customerAction(appeal, ids.customer, race, 'withdraw');
+        await assert.rejects(checks.discordCheck(appeal, ids.staff, race), { code: 'request_inactive' });
+        beforeDiscordResult = async () => {};
+        time += 1;
+        const missing = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'general', 'discord');
+        await checks.customerAction(appeal, ids.customer, missing, 'consent');
+        verifyResult = 'not_confirmed';
+        assert.equal((await checks.discordCheck(appeal, ids.staff, missing)).status, 'not_confirmed');
+        time += 1;
+        const unavailable = await checks.create(appeal, ids.staff, 'staff', profile.slug, 'example-editor', 'discord');
+        await checks.customerAction(appeal, ids.customer, unavailable, 'consent');
+        verifyResult = 'unavailable';
+        assert.equal((await checks.discordCheck(appeal, ids.staff, unavailable)).status, 'unavailable');
+        time += DAY + 1;
+        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows.find(row => row.id === missing).status, 'expired');
+        const [legacyAppeal] = await db.query('SELECT status FROM appeals WHERE appealid = ?', [appeal]);
+        const [legacyBan] = await db.query('SELECT active FROM bannedusers WHERE userid = ?', [ids.customer]);
+        assert.equal(legacyAppeal.status, 0);
+        assert.equal(legacyBan.active, 1);
+    });
+
+    await t.test('OAuth session protections, staff dashboard, and representative-only credential setup', async () => {
+        const anonymous = await request('/program/admin');
+        assert.equal(anonymous.status, 302);
+        assert.equal(anonymous.headers.get('location'), '/auth/discord');
+        const start = await request('/auth/discord');
+        assert.ok(new URL(start.headers.get('location')).searchParams.get('state'));
+        assert.match(start.headers.get('set-cookie'), /Secure/);
+        const admin = await signedSession(owner);
+        const nonAdmin = await signedSession(ids.staff);
+        const rep = await signedSession(ids.rep);
+        const customer = await signedSession(ids.customer);
+        assert.equal((await request('/program/admin', { headers: { Cookie: admin.cookie } })).status, 200);
+        assert.equal((await request('/program/admin', { headers: { Cookie: nonAdmin.cookie } })).status, 403);
+        assert.match(await (await request('/program/admin/' + profile.slug, { headers: { Cookie: admin.cookie } })).text(), /Recent notification deliveries/);
+        assert.equal((await request('/program/integration/' + other.slug, { headers: { Cookie: rep.cookie } })).status, 403);
+        assert.equal((await request('/program/integration/' + profile.slug, { headers: { Cookie: rep.cookie } })).status, 200);
+        assert.equal((await request('/program/review/' + appeal, { headers: { Cookie: nonAdmin.cookie } })).status, 200);
+        assert.equal((await request('/program/appeals/' + appeal, { headers: { Cookie: customer.cookie } })).status, 200);
+        const unsafe = await request('/program/integration/' + profile.slug, {
+            method: 'POST', headers: { Cookie: rep.cookie, Origin: 'https://other.example' },
+            body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
+        });
+        assert.equal(unsafe.status, 403);
+        const response = await request('/program/integration/' + profile.slug, {
+            method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
+        });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        assert.match((await response.text()), /ptd_store_[A-Za-z0-9_-]{43}/);
+        assert.doesNotMatch(await (await request('/program/integration/' + profile.slug, { headers: { Cookie: rep.cookie } })).text(),
+            /ptd_store_[A-Za-z0-9_-]{43}/);
+    });
+
+    await t.test('store isolation, idempotency, credential revocation, manual fallback, lifecycle and retention', async () => {
+        const rotate = await orgs.credential(ids.rep, profile.slug, 'rotate', true);
+        const key = rotate.token;
+        const foreign = (await orgs.credential(ids.otherRep, other.slug, 'issue')).token;
+        assert.equal((await get('/api/v1/store/health', 'ptd_store_invalid')).status, 401);
+        assert.equal((await get('/api/v1/store/health', key)).status, 200);
+        assert.equal((await fetch(origin + '/api/v1/store/health')).status, 403);
+        assert.equal((await storeResult(key, { code: 'dummy', product: 'general', status: 'verified', email: 'fixture@example.test' })).status, 400);
+        const { code, id } = await proof('store');
+        const body = { code, product: 'general', status: 'verified' };
+        assert.equal((await storeResult(foreign, body)).status, 404);
+        assert.equal((await storeResult(key, { ...body, product: 'wrong-scope' })).status, 404);
+        const first = await submitFixture({ origin: settings.origin, token: key, code, product: body.product,
+            authenticatedAccount: 'fixture-customer', fetchImpl: (url, options) => request(url.pathname, options) });
+        assert.equal(first.status, 200);
+        const stored = await first.json();
+        assert.equal(stored.status, 'verified');
+        const retries = await Promise.all([storeResult(key, body), storeResult(key, body)]);
+        for (const response of retries) assert.deepEqual(await response.json(), stored);
+        assert.equal((await storeResult(key, { ...body, status: 'not_confirmed' })).status, 409);
+        const [logs] = await db.query('SELECT COUNT(*) AS count FROM ptd_verification_audit WHERE verification_id = ? AND actor = ?', [id, 'store']);
+        assert.equal(logs.count, 1);
+        const expiring = await proof('store', 'expiring-code');
+        time += 15 * 60000 + 1;
+        assert.equal((await storeResult(key, { code: expiring.code, product: 'expiring-code', status: 'verified' })).status, 404);
+        const failed = await proof('store', 'non-stocked');
+        assert.equal((await storeResult(key, { code: failed.code, product: 'non-stocked', status: 'unavailable' })).status, 200);
+        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows.find(row => row.id === failed.id).status, 'unavailable');
+        const manual = await proof('manual');
+        await assert.rejects(checks.attest(ids.otherRep, profile.slug, manual.code, 'general', 'verified'), { code: 'forbidden' });
+        assert.equal((await checks.attest(ids.rep, profile.slug, manual.code, 'general', 'verified')).status, 'verified');
+        await checks.customerAction(appeal, ids.customer, manual.id, 'withdraw');
+        const [withdrawn] = await db.query('SELECT outcome, challenge FROM ptd_verifications WHERE id = ?', [manual.id]);
+        assert.deepEqual({ ...withdrawn }, { outcome: null, challenge: null });
+        const outstanding = await proof('manual', 'example-editor');
+        await assert.rejects(orgs.manualPolicy(ids.rep, profile.slug, false, false), { code: 'invalid_input' });
+        await orgs.manualPolicy(ids.rep, profile.slug, false, true);
+        await assert.rejects(checks.create(appeal, ids.staff, 'staff', profile.slug, 'general', 'manual'), { code: 'integration_disabled' });
+        await orgs.manualPolicy(ids.rep, profile.slug, true, true);
+        await assert.rejects(checks.attest(ids.rep, profile.slug, outstanding.code, 'example-editor', 'verified'), { code: 'code_unavailable' });
+        await assert.rejects(orgs.credential(ids.rep, profile.slug, 'revoke', false), { code: 'invalid_input' });
+        const next = (await orgs.credential(ids.rep, profile.slug, 'rotate', true)).token;
+        assert.equal((await get('/api/v1/store/health', key)).status, 401);
+        assert.equal((await get('/api/v1/store/health', next)).status, 200);
+        await assert.rejects(orgs.status(owner, profile.slug, 'suspended', false), { code: 'invalid_input' });
+        await orgs.status(owner, profile.slug, 'suspended', true);
+        assert.equal((await get('/api/v1/store/health', next)).status, 401);
+        assert.equal((await checks.requests(appeal, ids.customer, 'customer')).rows.find(row => row.id === id).status, 'expired');
+        assert.equal((await orgs.publicList()).affiliates.length, 0);
+        await orgs.status(owner, profile.slug, 'active');
+        assert.equal((await orgs.publicList()).affiliates.length, 1);
+        assert.equal((await get('/api/v1/store/health', next)).status, 401);
+        assert.equal((await orgs.inspect(ids.rep, profile.slug)).roles.length, 3);
+        const revoke = (await orgs.credential(ids.rep, profile.slug, 'issue')).token;
+        await orgs.credential(ids.rep, profile.slug, 'revoke', true);
+        assert.equal((await get('/api/v1/store/health', revoke)).status, 401);
+        await orgs.status(owner, profile.slug, 'removed', true, 'fixture');
+        assert.equal((await orgs.publicList()).affiliates.length, 0);
+        await assert.rejects(orgs.status(owner, profile.slug, 'active'), { code: 'organization_removed' });
+        for (let pass = 0; pass < 3; pass++) await outbox.deliver();
+        assert.ok(deliveries.some(row => row.recipient === ids.rep && row.message.includes('was removed')));
+        time += 2 * DAY + 1;
+        await checks.prune();
+        assert.equal((await db.query('SELECT COUNT(*) AS count FROM ptd_verifications'))[0].count, 0);
+        assert.equal((await db.query('SELECT COUNT(*) AS count FROM ptd_verification_audit'))[0].count, 0);
+        assert.equal((await db.query('SELECT COUNT(*) AS count FROM appeals WHERE status = 0'))[0].count, 1);
+        time += 90 * DAY;
+        assert.equal((await get('/api/v1/store/health', foreign)).status, 401);
+    });
+});

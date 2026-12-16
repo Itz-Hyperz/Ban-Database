@@ -1,0 +1,33 @@
+<%- include('_top', { title: 'Affiliates & partners' }) %>
+<p class="program-intro">These organizations help PTD verify customer ownership when it matters in an appeal.</p>
+<% if (unavailable) { %>
+    <p role="status">The directory is temporarily unavailable. Please try again later.</p>
+<% } else { %>
+    <% for (const section of [
+        { title: 'Featured partners', blurb: 'Selected organizations endorsed by PTD.', items: partners, featured: true },
+        { title: 'Affiliates', blurb: 'Approved organizations participating in PTD customer verification.', items: affiliates, featured: false }
+    ]) { %>
+        <section class="program-section" aria-label="<%= section.title %>">
+            <h2><%= section.title %></h2>
+            <p><%= section.blurb %></p>
+            <% if (!section.items.length) { %><p>No <%= section.featured ? 'partners' : 'affiliates' %> are listed yet.</p><% } %>
+            <div class="program-grid <%= section.featured ? 'program-featured' : '' %>">
+                <% for (const organization of section.items) { %>
+                    <article class="program-card">
+                        <% if (organization.logo) { %>
+                            <img src="<%= organization.logo %>" alt="" width="72" height="72" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+                        <% } %>
+                        <div>
+                            <span class="program-designation"><%= section.featured ? 'PTD Partner' : 'PTD Affiliate' %></span>
+                            <h3><%= organization.name %></h3>
+                            <p><%= organization.description %></p>
+                            <a href="<%= organization.website %>" rel="noopener noreferrer">Visit <%= organization.name %></a>
+                        </div>
+                    </article>
+                <% } %>
+            </div>
+        </section>
+    <% } %>
+<% } %>
+<% if (inquiries) { %><p><a href="<%= inquiries %>" rel="noopener noreferrer">Program inquiries</a></p><% } %>
+<%- include('_end') %>

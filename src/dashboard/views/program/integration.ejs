@@ -1,0 +1,41 @@
+<%- include('_top', { title: organization.name + ' integrations' }) %>
+<p><%= organization.slug %> · <%= organization.tier %> · <%= organization.status %></p>
+<p><a href="<%= documentation %>" rel="noopener noreferrer">Integration documentation</a></p>
+<%- include('_integration-status') %>
+<% if (organization.guild_id) { %>
+    <p>In the approved server, use <code>/organization setup-discord</code> and <code>/organization test-verification</code>.</p>
+<% } %>
+<% if (organization.status === 'active') { %>
+    <section class="program-section">
+        <h2>Store API credential</h2>
+        <form method="post" class="program-inline">
+            <%- include('_csrf') %>
+            <% if (organization.store) { %>
+                <label class="program-check"><input type="checkbox" name="confirm" value="yes" required> Confirm revocation of the current credential</label>
+                <button name="action" value="rotate">Rotate credential</button>
+                <button name="action" value="revoke">Revoke credential</button>
+            <% } else { %><button name="action" value="issue">Issue credential</button><% } %>
+        </form>
+    </section>
+    <% if (organization.manual_enabled) { %><section class="program-section">
+        <h2>Representative attestation</h2>
+        <p>Use the customer’s code to attest to the requested product after checking ownership through your approved process.</p>
+        <form method="post" class="program-form">
+            <%- include('_csrf') %>
+            <label>Verification code <input name="code" type="password" maxlength="53" autocomplete="off" required></label>
+            <label>Product slug <input name="product" value="general" maxlength="48" required></label>
+            <label>Result <select name="status"><option value="verified">Verified</option><option value="not_confirmed">Unable to confirm</option></select></label>
+            <button name="action" value="attest">Submit result</button>
+        </form>
+    </section><% } %>
+<% } %>
+<% if (['active', 'pending'].includes(organization.status)) { %>
+    <form method="post" class="program-inline">
+        <%- include('_csrf') %>
+        <% if (organization.manual_enabled) { %>
+            <label class="program-check"><input type="checkbox" name="confirm" value="yes" required> Confirm expiration of current representative evidence and requests</label>
+            <button name="action" value="manual-off">Disable representative verification</button>
+        <% } else { %><button name="action" value="manual-on">Enable representative verification</button><% } %>
+    </form>
+<% } %>
+<%- include('_end') %>

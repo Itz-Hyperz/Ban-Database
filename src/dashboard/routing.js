@@ -5,8 +5,17 @@ const session  = require('express-session');
 const express = require("express");
 const DiscordStrategy = require('passport-discord-faxes').Strategy;
 const backend = require('./backend.js');
+const { randomBytes } = require('node:crypto');
+const { api, website } = require('../program/web');
+const ProgramSessionStore = require('../program/session-store');
 
 module.exports = async function(client, con, app) {
+    const program = client.program;
+    if (program) {
+        app.set('trust proxy', 'loopback');
+        app.use('/api/v1', api(program));
+    }
+    app.locals.programEnabled = Boolean(program);
 
     // Discord Login Passport
     passport.serializeUser(function(user, done) { done(null, user) });
@@ -15,25 +24,24 @@ module.exports = async function(client, con, app) {
         clientID: client.config.website.oauthId,
         clientSecret: client.config.website.oauthToken,
         callbackURL: `${(client.config.website.domain.endsWith('/') ? client.config.website.domain.slice(0, -1) : client.config.website.domain)}/auth/discord/callback`,
-        scope: ['identify', 'guilds', 'email'],
+        scope: ['identify', 'guilds'],
+        state: true,
         prompt: 'consent'
     }, function(accessToken, refreshToken, profile, done) {
         process.nextTick(function() {
-            return done(null, profile);
+            const guilds = (profile.guilds || []).map(({ id, name, icon, owner }) => ({ id, name, icon, owner }));
+            return done(null, { id: profile.id, guilds });
         });
     }));
 
     // Express App Initialization
-    var multerStorage = multer.memoryStorage()
-    app.use(multer({ storage: multerStorage }).any());
-    app.use(bodyParser.urlencoded({ extended: false }))
     app.use(session({
-        secret: 'keyboard cat',
+        secret: program?.settings.sessionSecret || process.env.PTD_SESSION_SECRET || randomBytes(32).toString('hex'),
+        store: program ? new ProgramSessionStore(program.db) : undefined,
         resave: false,
         saveUninitialized: false,
-        cookie: {maxAge: 31556952000},
+        cookie: { maxAge: program ? 8 * 3600000 : 31556952000, httpOnly: true, sameSite: 'lax', secure: Boolean(program) },
     }));
-    app.use(express.json());
     app.use(passport.initialize());
     app.use(passport.session());
     app.use(express.static('public'));
@@ -41,7 +49,10 @@ module.exports = async function(client, con, app) {
     app.use('/evidence', express.static(__dirname + '/public/evidence'))
     app.set('views', `${__dirname}/views`);
     app.set('view engine', 'ejs');
-    global.logoURL = client.user.avatarURL({ dynamic: true });
+    if (program) website(app, client);
+    app.use('/backend', multer({ storage: multer.memoryStorage() }).any());
+    app.use(bodyParser.urlencoded({ extended: false }));
+    app.use(express.json());
 
 
     // Main Routing
@@ -418,8 +429,14 @@ module.exports = async function(client, con, app) {
                     .setStyle('DANGER')
             )
     
+            if (program) {
+                reportConfirmEmbed.addFields({
+                    name: 'Ownership verification',
+                    value: '[Open staff verification review](' + program.settings.origin + '/program/review/' + row.insertId + ')'
+                });
+            }
             await backend.post(client, reportConfirmEmbed, buttons, 'appeal').catch(e => {});
-            res.redirect('/');
+            res.redirect(program ? '/appeals/' + row.insertId : '/');
         });
     });
 
@@ -523,9 +540,10 @@ module.exports = async function(client, con, app) {
 
     // Discord Authentication
     app.get('/auth/discord', passport.authenticate('discord'));
-    app.get('/auth/discord/callback', passport.authenticate('discord', {failureRedirect: '/'}), async function(req, res) {
-        req.session?.loginRef ? res.redirect(req.session.loginRef) : res.redirect('/');
-        delete req.session?.loginRef
+    app.get('/auth/discord/callback', passport.authenticate('discord', { failureRedirect: '/', keepSessionInfo: true }), function(req, res) {
+        const destination = req.session.loginRef;
+        delete req.session.loginRef;
+        res.redirect(typeof destination === 'string' && destination.startsWith('/program/') ? destination : '/');
     });
 
     // Searched the redirects for the page (must be 1 before 404 page)
