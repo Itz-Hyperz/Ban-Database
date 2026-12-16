@@ -82,18 +82,12 @@ function website(config, { orgs, checks, settings }) {
     const router = express.Router();
 
     app.get('/partners', async (req, res) => {
-        const imageSources = [...settings.logoOrigins].filter(origin => /^https:\/\/[A-Za-z0-9.:[\]-]+$/.test(origin));
         res.set({
             'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-            'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self' " + imageSources.join(' ') +
-                "; base-uri 'none'; frame-ancestors 'none'"
+            'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'"
         });
         try {
             const organizations = await orgs.publicList();
-            // A logo origin can be retired without editing every public profile.
-            for (const org of [...organizations.partners, ...organizations.affiliates]) {
-                if (org.logo && !settings.logoOrigins.has(new URL(org.logo).origin)) org.logo = null;
-            }
             return res.render('program/partners', { config, ...organizations, unavailable: false, inquiries: settings.inquiries });
         } catch {
             console.error('[PTD Program] Public directory failed.');

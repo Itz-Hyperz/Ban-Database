@@ -33,12 +33,12 @@ const config = {
 const settings = readSettings(config, {
     PTD_PROGRAM_ENABLED: '1',
     PTD_PROGRAM_SUPPORT_URL: 'https://ptd.example/support', PTD_PROGRAM_OWNER_CHANNEL: ids.alerts,
-    PTD_PROGRAM_LOGO_ORIGINS: 'https://images.example', PTD_PROGRAM_RETENTION_DAYS: '2'
+    PTD_PROGRAM_RETENTION_DAYS: '2'
 });
 
 const profile = {
     slug: 'example-studio', tier: 'affiliate', name: 'Example Studio 🎮', guild: ids.guild, representatives: ids.rep,
-    website: 'https://studio.example', logo: 'https://images.example/studio.webp',
+    website: 'https://studio.example', logo: 'https://images.example/studio.svg',
     description: 'Game tools & <testing>', listed: true
 };
 const other = {
@@ -244,7 +244,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await assert.rejects(orgs.tier(ids.staff, other.slug, 'partner'), { code: 'forbidden' });
         await assert.rejects(orgs.register(owner, profile), { code: 'duplicate_organization' });
         await assert.rejects(orgs.register(owner, { ...profile, slug: 'duplicate-guild', name: 'Another Studio' }), { code: 'duplicate_organization' });
-        await assert.rejects(orgs.edit(owner, profile.slug, { logo: 'https://unapproved.example/logo.png' }), { code: 'invalid_input' });
+        const newLogo = 'https://assets.example/brands/studio?v=2&format=svg';
+        assert.equal(await orgs.edit(owner, profile.slug, { logo: newLogo }), true);
+        await assert.rejects(orgs.edit(owner, profile.slug, { logo: 'javascript:alert(1)' }), { code: 'invalid_input' });
         await assert.rejects(orgs.status(ids.rep, profile.slug, 'active'), { code: 'forbidden' });
         await assert.rejects(orgs.inspect(ids.otherRep, profile.slug), { code: 'forbidden' });
         const list = await orgs.list(owner, { tier: 'affiliate', status: 'pending', integration: 'unconfigured', search: 'example' });
@@ -273,8 +275,12 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(await orgs.edit(owner, profile.slug, { description: profile.description }), false);
         const [{ name, ...publicFields }] = (await orgs.publicList()).affiliates;
         assert.equal(name, profile.name);
+        assert.equal(publicFields.logo, newLogo);
         assert.deepEqual(Object.keys(publicFields), ['tier', 'website', 'logo', 'description']);
-        const html = await (await request('/partners')).text();
+        const publicDirectory = await request('/partners');
+        assert.match(publicDirectory.headers.get('content-security-policy'), /img-src 'self' https:;/);
+        const html = await publicDirectory.text();
+        assert.ok(html.includes('src="' + newLogo.replace('&', '&amp;') + '"'));
         assert.match(html, /PTD Partner/);
         assert.match(html, /PTD Affiliate/);
         assert.match(html, /program-grid program-featured/);

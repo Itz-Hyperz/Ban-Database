@@ -63,13 +63,6 @@ function httpsUrl(value) {
     return url.href;
 }
 
-function logoUrl(value) {
-    const url = httpsUrl(value);
-    requireValue(/\.(?:png|jpe?g|webp|gif|avif)$/i.test(new URL(url).pathname),
-        'Use an HTTPS logo URL ending in PNG, JPEG, WebP, GIF, or AVIF.');
-    return url;
-}
-
 function pageNumber(value = 1) {
     requireValue((typeof value === 'string' && /^[1-9][0-9]{0,3}$/.test(value)) ||
         Number.isInteger(value) && value >= 1 && value <= 9999, 'Enter a page between 1 and 9999.');
@@ -94,5 +87,5 @@ function tokenDigest(value, prefix, status = 400) {
 
 module.exports = {
     HOUR, DAY, tiers, statuses, sources, ProgramError, requireValue, choice, label, identifier,
-    isDiscordId, discordId, idList, httpsUrl, logoUrl, pageNumber, token, tokenDigest, digest
+    isDiscordId, discordId, idList, httpsUrl, pageNumber, token, tokenDigest, digest
 };

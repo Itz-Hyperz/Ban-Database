@@ -22,14 +22,12 @@ function readSettings(config, env = process.env) {
     if (!Number.isInteger(retentionDays) || retentionDays < 2 || retentionDays > 90) {
         throw new Error('PTD_PROGRAM_RETENTION_DAYS must be an integer between 2 and 90.');
     }
-    const logoOrigins = new Set([origin, ...(env.PTD_PROGRAM_LOGO_ORIGINS || '').split(',')
-        .map(value => value.trim()).filter(Boolean).map(value => new URL(httpsUrl(value)).origin)]);
     const proxyIps = (env.PTD_PROGRAM_TRUSTED_PROXY_IPS || '').split(',').map(value => value.trim()).filter(Boolean);
     if (!proxyIps.every(ip => isIP(ip) && !ip.includes('%'))) {
         throw new Error('PTD_PROGRAM_TRUSTED_PROXY_IPS must contain only individual IPv4 or IPv6 addresses.');
     }
     return {
-        origin, logoOrigins, retentionDays, themeColor: config.themeColor,
+        origin, retentionDays, themeColor: config.themeColor,
         trustedProxies: ['loopback', ...new Set(proxyIps)],
         documentation: env.PTD_PROGRAM_DOCS_URL ? httpsUrl(env.PTD_PROGRAM_DOCS_URL) : origin + '/program/guide',
         support: env.PTD_PROGRAM_SUPPORT_URL ? httpsUrl(env.PTD_PROGRAM_SUPPORT_URL) : null,

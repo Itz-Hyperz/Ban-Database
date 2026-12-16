@@ -8,7 +8,7 @@ const { programHttp } = require('../src/program/http');
 const mountProgram = require('../src/program/mount');
 const discordAdapter = require('../src/program/discord');
 const { registerCommands } = require('../src/program/register-commands');
-const { httpsUrl, logoUrl, token, tokenDigest, idList, identifier, isDiscordId } = require('../src/program/validation');
+const { httpsUrl, token, tokenDigest, idList, identifier, isDiscordId } = require('../src/program/validation');
 
 const guildId = '200000000000000001';
 const roleId = '200000000000000002';
@@ -33,8 +33,6 @@ test('program settings and identity validation', () => {
     assert.throws(() => readSettings({ ...config, botOwners: ['YOUR_USER_ID_HERE'] }, env));
     assert.throws(() => httpsUrl('https://user:password@ptd.example'));
     assert.throws(() => httpsUrl('javascript:alert(1)'));
-    assert.throws(() => logoUrl('https://ptd.example/logo.svg'));
-    assert.equal(logoUrl('https://ptd.example/logo.png'), 'https://ptd.example/logo.png');
     assert.deepEqual(idList(roleId + ',' + roleId, 2), [roleId]);
     assert.throws(() => idList('99999999999999999999', 2));
     assert.throws(() => identifier('example\n'));
