@@ -366,7 +366,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const staffCookie = callback.headers.get('set-cookie').split(';')[0];
         assert.match(staffCookie, /^connect\.sid=/);
         assert.notEqual(staffCookie, anonymousCookie);
-        assert.equal((await request(reportReview, { headers: { Cookie: staffCookie } })).status, 200);
+        const review = await request(reportReview, { headers: { Cookie: staffCookie } });
+        assert.equal(review.status, 200);
+        assert.equal(review.headers.get('referrer-policy'), 'same-origin');
         assert.equal((await request(reportReview, { headers: { Cookie: anonymousCookie } })).status, 302);
 
         const admin = await signedSession(owner);
@@ -390,6 +392,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
         });
         assert.equal(unsafe.status, 403);
+        assert.equal((await request('/program/integration/' + profile.slug, {
+            method: 'POST', headers: { Cookie: rep.cookie, Origin: 'null' },
+            body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
+        })).status, 403);
         assert.equal((await request('/program/integration/' + profile.slug, {
             method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
             body: new URLSearchParams({ _csrf: '0'.repeat(64), action: 'issue' })

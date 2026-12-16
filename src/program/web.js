@@ -69,7 +69,8 @@ function api(program) {
 function privateHeaders(req, res, next) {
     res.set({
         'Cache-Control': 'no-store',
-        'Referrer-Policy': 'no-referrer',
+        // Same-origin form submissions must carry their Origin for the CSRF check.
+        'Referrer-Policy': 'same-origin',
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
         'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
