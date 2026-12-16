@@ -10,8 +10,18 @@ An organization starts in pending setup. Activation opens its configured verific
 2. Install the package dependencies with `npm install`. Use a supported Node.js release. The tests and fixture use Node.js 22. The feature reuses Discord.js 13, Express, EJS, Passport, and the MySQL client in the repository.
 3. Configure the actual PTD owner Discord IDs in `config.js` under `botOwners`, replacing the sample values. These IDs can manage the program and receive owner alerts. Members of the existing `staff` table can review report verification. Program administration requires a designated owner ID.
 4. Set `website.domain` to the canonical HTTPS origin, such as `https://ptd.example`. Configure the existing Discord OAuth application credentials and add the callback `https://ptd.example/program/auth/discord/callback`. Keep the callback already used by the main dashboard.
-5. Put an HTTPS reverse proxy on the same host. Forward to the application’s configured port on `127.0.0.1`, overwrite `X-Forwarded-Proto` and `X-Forwarded-For` at that boundary, and redirect HTTP to HTTPS. The program trusts forwarded headers from loopback connections. Configure proxy and application logging to omit authorization headers, cookies, request bodies, and OAuth callback query strings. [Express reverse proxy guidance](https://expressjs.com/en/guide/behind-proxies.html)
+5. Put an HTTPS reverse proxy in front of the application and redirect public HTTP to HTTPS. The program trusts forwarded headers from loopback by default. If the proxy connects to Node from another host or container, set `PTD_PROGRAM_TRUSTED_PROXY_IPS` to the proxy’s source IP as seen by Node. Have the trusted proxy overwrite `X-Forwarded-Proto`, `X-Forwarded-For`, and `X-Forwarded-Host` on requests to Node. Configure logging to omit authorization headers, cookies, request bodies, and OAuth callback query strings. [Express reverse proxy guidance](https://expressjs.com/en/guide/behind-proxies.html)
 6. Export the program variables using your process manager or host environment, then start `node main.js`. Program startup runs independently of the bot’s Discord login and existing dashboard. The program uses its own MySQL-backed OAuth state and secure eight-hour session. Distributing requests across app processes requires a shared database and program session secret. Smoke-test the program OAuth sign-in, command registration, public directory, onboarding destinations, and store health endpoint with a temporary fixture organization.
+
+If Nginx terminates HTTPS, set these headers in the `location` that proxies to Node. Check this configuration first if a browser on HTTPS sees “Open this page over HTTPS.” [Nginx proxy header reference](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
+
+```nginx
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Host $host;
+```
+
+On startup, look for `[PTD Program] Registered 4/4 global Discord commands.` The program registers `/affiliate`, `/partner`, `/organization`, and `/customer` through Discord’s API as soon as it starts. The bot still needs its Discord gateway connection to answer interactions. If registration succeeds and the commands are missing in a server, check the app installation and channel command permissions. [Discord application command reference](https://docs.discord.com/developers/interactions/application-commands)
 
 For a fresh installation on PowerShell, apply the existing schema before running the program migration.
 
@@ -28,6 +38,7 @@ If a test system already ran the early draft with prefixed table names, stop the
 | --- | --- |
 | `PTD_PROGRAM_ENABLED` | Set to `1` to enable Discord commands, program pages, the store API, and the background jobs. The default is disabled. |
 | `PTD_SESSION_SECRET` | Required while enabled. Use at least 32 random bytes. Generate a base64url value with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` and save it in the host secret store. Replacing the secret invalidates existing program sessions. |
+| `PTD_PROGRAM_TRUSTED_PROXY_IPS` | Optional comma-separated individual IPv4 or IPv6 addresses for reverse proxies that connect directly to Node from outside loopback. Leave unset when the proxy connects through loopback. |
 | `PTD_PROGRAM_RETENTION_DAYS` | Optional integer from 2 through 90. New case requests and their audit entries default to 30 days. Shortening the setting applies to new requests; an operator can shorten existing deadlines in SQL. |
 | `PTD_PROGRAM_LOGO_ORIGINS` | Optional comma-separated HTTPS image origins such as `https://images.ptd.example`. The PTD website origin is included. Host raster images at an approved origin. |
 | `PTD_PROGRAM_OWNER_CHANNEL` | Optional private Discord text channel ID for owner alerts. Restrict membership to authorized PTD operators. The worker rejects channels visible to the server’s everyone role. |

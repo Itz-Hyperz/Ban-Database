@@ -1,12 +1,13 @@
-const database = require('./database');
+const { isIP } = require('node:net');
 const mysql = require('mysql');
+const database = require('./database');
 const organizations = require('./organizations');
 const verification = require('./verification');
 const discordAdapter = require('./discord');
 const { notifications } = require('./notifications');
 const { assertSchema } = require('./schema');
 const programHttp = require('./http');
-const { tierCommand, organizationCommand, customerCommand } = require('./commands');
+const { registerCommands, errorDetails } = require('./register-commands');
 const { HOUR, httpsUrl, discordId, isDiscordId } = require('./validation');
 
 function readSettings(config, env = process.env) {
@@ -23,8 +24,13 @@ function readSettings(config, env = process.env) {
     }
     const logoOrigins = new Set([origin, ...(env.PTD_PROGRAM_LOGO_ORIGINS || '').split(',')
         .map(value => value.trim()).filter(Boolean).map(value => new URL(httpsUrl(value)).origin)]);
+    const proxyIps = (env.PTD_PROGRAM_TRUSTED_PROXY_IPS || '').split(',').map(value => value.trim()).filter(Boolean);
+    if (!proxyIps.every(ip => isIP(ip) && !ip.includes('%'))) {
+        throw new Error('PTD_PROGRAM_TRUSTED_PROXY_IPS must contain only individual IPv4 or IPv6 addresses.');
+    }
     return {
         origin, logoOrigins, retentionDays, sessionSecret: env.PTD_SESSION_SECRET,
+        trustedProxies: ['loopback', ...new Set(proxyIps)],
         documentation: env.PTD_PROGRAM_DOCS_URL ? httpsUrl(env.PTD_PROGRAM_DOCS_URL) : origin + '/program/guide',
         support: env.PTD_PROGRAM_SUPPORT_URL ? httpsUrl(env.PTD_PROGRAM_SUPPORT_URL) : null,
         inquiries: env.PTD_PROGRAM_INQUIRY_URL ? httpsUrl(env.PTD_PROGRAM_INQUIRY_URL) : null,
@@ -56,15 +62,13 @@ function configure(client, app, db, settings) {
     const program = { db, settings, orgs, checks, outbox };
     app.use(programHttp({ config: client.config, program }));
     client.program = program;
+    registerCommands(client).catch(error => {
+        console.error('[PTD Program] Could not start Discord command registration. ' + errorDetails(error));
+    });
     const background = (name, action) => () => action().catch(() => console.error('[PTD Program] ' + name + ' failed.'));
     const delivery = background('Notification delivery', outbox.deliver);
     const cleanup = background('Retention cleanup', checks.prune);
     const onReady = () => {
-        for (const command of [tierCommand('affiliate'), tierCommand('partner'), organizationCommand, customerCommand]) {
-            client.application?.commands.create(command.info).catch(() => {
-                console.error('[PTD Program] Could not register /' + command.info.name + '.');
-            });
-        }
         delivery();
         cleanup();
         setInterval(delivery, 5000).unref();

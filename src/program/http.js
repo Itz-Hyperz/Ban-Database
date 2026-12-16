@@ -11,7 +11,7 @@ function programHttp(client) {
     const { db, settings } = client.program;
     const app = express();
     const passport = new Passport();
-    app.set('trust proxy', 'loopback');
+    app.set('trust proxy', settings.trustedProxies || 'loopback');
     app.set('views', join(__dirname, '..', 'dashboard', 'views'));
     app.set('view engine', 'ejs');
     app.use('/api/v1', api(client.program));
