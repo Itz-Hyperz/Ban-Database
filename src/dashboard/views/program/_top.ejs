@@ -13,7 +13,12 @@
         <link rel="stylesheet" href="/program/assets/program-admin.css">
         <script defer nonce="<%= adminScriptNonce %>" src="/program/assets/program-admin.js"></script>
     <% } %>
-    <% if (isDirectory) { %><link rel="stylesheet" href="/program/assets/program-directory.css"><% } %>
+    <% if (isDirectory) { %>
+        <link rel="stylesheet" href="/program/assets/program-directory.css">
+        <% if (!unavailable && (partners.length > 1 || affiliates.length > 1)) { %>
+            <script defer nonce="<%= directoryScriptNonce %>" src="/program/assets/program-directory.js"></script>
+        <% } %>
+    <% } %>
 </head>
 <body>
     <nav class="navbar program-nav" aria-label="Program navigation">

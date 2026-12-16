@@ -83,9 +83,11 @@ function website(config, { orgs, checks, settings }) {
     const router = express.Router();
 
     app.get('/partners', async (req, res) => {
+        res.locals.directoryScriptNonce = randomBytes(18).toString('base64');
         res.set({
             'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-            'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'"
+            'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; " +
+                "script-src 'nonce-" + res.locals.directoryScriptNonce + "'"
         });
         try {
             const organizations = await orgs.publicList();

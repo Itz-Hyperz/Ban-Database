@@ -62,6 +62,7 @@
 .directory-inquiries a:hover span { transform: translate(2px, -2px); }
 
 .directory-section {
+    --directory-gap: .85rem;
     padding-block: clamp(1.2rem, 3vw, 2.1rem);
     border-top: 1px solid var(--border-strong);
     scroll-margin-top: 7rem;
@@ -69,7 +70,7 @@
 .directory-section-heading {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: end;
     justify-content: space-between;
     gap: .35rem 1rem;
     margin-bottom: clamp(.8rem, 2vw, 1.15rem);
@@ -81,7 +82,7 @@
     letter-spacing: -.036em;
 }
 .directory-section-heading p {
-    margin: 0;
+    margin: .35rem 0 0;
     color: var(--text-secondary);
     font-size: .88rem;
 }
@@ -89,16 +90,57 @@
 .directory-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5rem), 1fr));
-    gap: .85rem;
+    gap: var(--directory-gap);
     margin: 0;
     padding: 0;
     list-style: none;
 }
-#featured-partners .directory-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
-    gap: 1rem;
-}
+#featured-partners { --directory-gap: 1rem; }
 .directory-grid > li { display: flex; min-width: 0; }
+.program-directory [data-directory-carousel]:not([data-carousel-ready]) .directory-grid {
+    grid-template-columns: minmax(0, 1fr);
+}
+.directory-controls[hidden] { display: none; }
+.directory-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    color: var(--text-secondary);
+    font-size: .82rem;
+    font-variant-numeric: tabular-nums;
+}
+.directory-controls span { min-width: 5.5ch; text-align: center; }
+.program-directory .directory-controls button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    color: var(--text-primary);
+    transition: background-color 160ms ease-out, scale 150ms ease-out;
+}
+.program-directory .directory-controls button[data-carousel-toggle] { min-width: 4.45rem; }
+.program-directory .directory-controls button:hover { background: var(--bg-card-hover); }
+.program-directory .directory-controls button:active { scale: .97; }
+.program-directory .directory-controls button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.program-directory [data-directory-carousel][data-carousel-ready] .directory-grid {
+    --cards-per-view: 1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    grid-auto-columns: calc((100% - (var(--cards-per-view) - 1) * var(--directory-gap)) / var(--cards-per-view));
+    overflow-x: auto;
+    margin: -.375rem;
+    padding: .375rem;
+    overscroll-behavior-inline: contain;
+    scroll-padding-inline: .375rem;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+}
+.program-directory [data-directory-carousel][data-carousel-ready] .directory-grid > li { scroll-snap-align: start; }
+.program-directory [data-directory-carousel][data-carousel-ready] .directory-grid.is-moving { scroll-snap-type: none; }
+@media (min-width: 46rem) {
+    .program-directory [data-directory-carousel]:not([data-carousel-ready]) .directory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .program-directory [data-directory-carousel][data-carousel-ready] .directory-grid { --cards-per-view: 2; }
+}
 .directory-card {
     --card-radius: 18px;
     --card-padding: clamp(1rem, 2vw, 1.35rem);
@@ -205,6 +247,8 @@
 @media (prefers-reduced-motion: reduce) {
     .program-directory a, .program-directory a span { transition: none; }
     .directory-card:active { scale: 1; }
+    .program-directory .directory-controls button { transition: none; }
+    .program-directory .directory-controls button:active { scale: 1; }
     .directory-card:hover .directory-arrow, .directory-jump a:hover span,
     .directory-inquiries a:hover span { transform: none; }
 }

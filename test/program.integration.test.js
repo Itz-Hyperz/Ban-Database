@@ -233,6 +233,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.match(emptyDirectory, /class="directory-message">No affiliates are listed yet/);
         assert.match(emptyDirectory, /href="#featured-partners"/);
         assert.match(emptyDirectory, /href="#affiliates"/);
+        assert.doesNotMatch(emptyDirectory, /program-directory\.js|data-directory-carousel/);
         for (const stylesheet of [theme, layout, directoryStyles]) {
             assert.equal(stylesheet.status, 200);
             assert.match(stylesheet.headers.get('content-type'), /^text\/css\b/);
@@ -293,6 +294,12 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const original = await orgs.inspect(owner, profile.slug, true);
         assert.equal(await orgs.tier(owner, profile.slug, 'partner', 'Fixture promotion'), true);
         assert.equal((await orgs.publicList()).partners.length, 2);
+        const carouselPage = await request('/partners');
+        const carouselNonce = carouselPage.headers.get('content-security-policy').match(/script-src 'nonce-([^']+)'/)[1];
+        const carouselHtml = await carouselPage.text();
+        assert.ok(carouselHtml.includes('nonce="' + carouselNonce + '" src="/program/assets/program-directory.js"'));
+        assert.match(carouselHtml, /aria-label="Next featured partners"/);
+        assert.doesNotMatch(carouselHtml, /aria-label="Next affiliates"/);
         assert.equal(await orgs.tier(owner, profile.slug, 'affiliate'), true);
         const updated = await orgs.inspect(owner, profile.slug, true);
         assert.equal(updated.id, original.id);
