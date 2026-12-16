@@ -1,11 +1,23 @@
-<label>Name <input name="name" maxlength="100" value="<%= organization.name || '' %>" required></label>
-<label>Public website <input name="website" type="url" maxlength="500" value="<%= organization.website || '' %>" required></label>
-<label>Public description <input name="description" maxlength="400" value="<%= organization.description || '' %>" required></label>
-<label>Representative Discord IDs (comma separated)
-    <input name="representatives" maxlength="210" value="<%= (organization.representatives || []).join(', ') %>" required>
+<label>Organization name
+    <input name="name" maxlength="100" value="<%= organization.name || '' %>" required>
 </label>
-<label>Approved Discord server ID (optional)
+<label>Public website
+    <input name="website" type="url" maxlength="500" placeholder="https://example.com" value="<%= organization.website || '' %>" required>
+</label>
+<label class="program-admin-full">Public description
+    <textarea name="description" rows="3" maxlength="400" required><%= organization.description || '' %></textarea>
+</label>
+<label>Logo URL <span class="program-admin-field-note">Optional · HTTPS image</span>
+    <input name="logo" type="url" maxlength="500" value="<%= organization.logo || '' %>">
+</label>
+<label>Approved Discord server ID <span class="program-admin-field-note">Optional</span>
     <input name="guild" inputmode="numeric" maxlength="20" value="<%= organization.guild_id || '' %>">
 </label>
-<label>Logo HTTPS URL (optional) <input name="logo" type="url" maxlength="500" value="<%= organization.logo || '' %>"></label>
-<label class="program-check"><input type="checkbox" name="listed" value="yes" <%= organization.listed ? 'checked' : '' %>> Approve this profile for the active public directory</label>
+<label class="program-admin-full">Representative Discord IDs <span class="program-admin-field-note">Separate multiple IDs with commas.</span>
+    <textarea name="representatives" rows="2" maxlength="210" required><%= (organization.representatives || []).join(', ') %></textarea>
+</label>
+<label class="program-check program-admin-switch program-admin-full">
+    <input type="checkbox" role="switch" name="listed" value="yes" <%= organization.listed ? 'checked' : '' %>>
+    <span class="program-admin-switch-track" aria-hidden="true"></span>
+    <span>Show this profile in the public directory when active</span>
+</label>

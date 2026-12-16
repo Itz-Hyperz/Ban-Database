@@ -33,12 +33,12 @@ const config = {
 const settings = readSettings(config, {
     PTD_PROGRAM_ENABLED: '1',
     PTD_PROGRAM_SUPPORT_URL: 'https://ptd.example/support', PTD_PROGRAM_OWNER_CHANNEL: ids.alerts,
-    PTD_PROGRAM_LOGO_ORIGINS: 'https://images.example', PTD_PROGRAM_RETENTION_DAYS: '2'
+    PTD_PROGRAM_RETENTION_DAYS: '2'
 });
 
 const profile = {
     slug: 'example-studio', tier: 'affiliate', name: 'Example Studio 🎮', guild: ids.guild, representatives: ids.rep,
-    website: 'https://studio.example', logo: 'https://images.example/studio.webp',
+    website: 'https://studio.example', logo: 'https://images.example/studio.svg',
     description: 'Game tools & <testing>', listed: true
 };
 const other = {
@@ -221,16 +221,20 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     }
 
     await t.test('registration, access controls, notification recovery, public fields, and tier changes', async () => {
-        const [directory, theme, layout] = await Promise.all([
-            request('/partners'), request('/program/assets/main.css'), request('/program/assets/program.css')
+        const [directory, theme, layout, directoryStyles] = await Promise.all([
+            request('/partners'), request('/program/assets/main.css'), request('/program/assets/program.css'),
+            request('/program/assets/program-directory.css')
         ]);
         assert.equal(directory.status, 200);
         const emptyDirectory = await directory.text();
         assert.match(emptyDirectory, /navbar program-nav/);
         assert.match(emptyDirectory, /container1 program-page program-directory/);
-        assert.match(emptyDirectory, /class="program-empty">No partners are listed yet/);
-        assert.match(emptyDirectory, /class="program-empty">No affiliates are listed yet/);
-        for (const stylesheet of [theme, layout]) {
+        assert.match(emptyDirectory, /class="directory-message">No partners are listed yet/);
+        assert.match(emptyDirectory, /class="directory-message">No affiliates are listed yet/);
+        assert.match(emptyDirectory, /href="#featured-partners"/);
+        assert.match(emptyDirectory, /href="#affiliates"/);
+        assert.doesNotMatch(emptyDirectory, /program-directory\.js|data-directory-carousel/);
+        for (const stylesheet of [theme, layout, directoryStyles]) {
             assert.equal(stylesheet.status, 200);
             assert.match(stylesheet.headers.get('content-type'), /^text\/css\b/);
             assert.ok(emptyDirectory.includes(new URL(stylesheet.url).pathname));
@@ -244,7 +248,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await assert.rejects(orgs.tier(ids.staff, other.slug, 'partner'), { code: 'forbidden' });
         await assert.rejects(orgs.register(owner, profile), { code: 'duplicate_organization' });
         await assert.rejects(orgs.register(owner, { ...profile, slug: 'duplicate-guild', name: 'Another Studio' }), { code: 'duplicate_organization' });
-        await assert.rejects(orgs.edit(owner, profile.slug, { logo: 'https://unapproved.example/logo.png' }), { code: 'invalid_input' });
+        const newLogo = 'https://assets.example/brands/studio?v=2&format=svg';
+        assert.equal(await orgs.edit(owner, profile.slug, { logo: newLogo }), true);
+        await assert.rejects(orgs.edit(owner, profile.slug, { logo: 'javascript:alert(1)' }), { code: 'invalid_input' });
         await assert.rejects(orgs.status(ids.rep, profile.slug, 'active'), { code: 'forbidden' });
         await assert.rejects(orgs.inspect(ids.otherRep, profile.slug), { code: 'forbidden' });
         const list = await orgs.list(owner, { tier: 'affiliate', status: 'pending', integration: 'unconfigured', search: 'example' });
@@ -273,17 +279,27 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(await orgs.edit(owner, profile.slug, { description: profile.description }), false);
         const [{ name, ...publicFields }] = (await orgs.publicList()).affiliates;
         assert.equal(name, profile.name);
+        assert.equal(publicFields.logo, newLogo);
         assert.deepEqual(Object.keys(publicFields), ['tier', 'website', 'logo', 'description']);
-        const html = await (await request('/partners')).text();
-        assert.match(html, /PTD Partner/);
-        assert.match(html, /PTD Affiliate/);
-        assert.match(html, /program-grid program-featured/);
-        assert.doesNotMatch(html, /class="program-empty"/);
+        const publicDirectory = await request('/partners');
+        assert.match(publicDirectory.headers.get('content-security-policy'), /img-src 'self' https:;/);
+        const html = await publicDirectory.text();
+        assert.ok(html.includes('src="' + newLogo.replace('&', '&amp;') + '"'));
+        assert.match(html, /id="featured-partners-title">Featured partners/);
+        assert.match(html, /id="affiliates-title">Affiliates/);
+        assert.match(html, /class="directory-card" href="https:\/\/studio\.example\/"[^>]*aria-labelledby="affiliates-name-0 affiliates-name-0-action"/);
+        assert.doesNotMatch(html, /class="directory-message"/);
         assert.match(html, /Game tools &amp; &lt;testing&gt;/);
         assert.ok(!html.includes(ids.rep) && !html.includes(ids.guild));
         const original = await orgs.inspect(owner, profile.slug, true);
         assert.equal(await orgs.tier(owner, profile.slug, 'partner', 'Fixture promotion'), true);
         assert.equal((await orgs.publicList()).partners.length, 2);
+        const carouselPage = await request('/partners');
+        const carouselNonce = carouselPage.headers.get('content-security-policy').match(/script-src 'nonce-([^']+)'/)[1];
+        const carouselHtml = await carouselPage.text();
+        assert.ok(carouselHtml.includes('nonce="' + carouselNonce + '" src="/program/assets/program-directory.js"'));
+        assert.match(carouselHtml, /aria-label="Next featured partners"/);
+        assert.doesNotMatch(carouselHtml, /aria-label="Next affiliates"/);
         assert.equal(await orgs.tier(owner, profile.slug, 'affiliate'), true);
         const updated = await orgs.inspect(owner, profile.slug, true);
         assert.equal(updated.id, original.id);
@@ -360,7 +376,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const staffCookie = callback.headers.get('set-cookie').split(';')[0];
         assert.match(staffCookie, /^connect\.sid=/);
         assert.notEqual(staffCookie, anonymousCookie);
-        assert.equal((await request(reportReview, { headers: { Cookie: staffCookie } })).status, 200);
+        const review = await request(reportReview, { headers: { Cookie: staffCookie } });
+        assert.equal(review.status, 200);
+        assert.equal(review.headers.get('referrer-policy'), 'same-origin');
         assert.equal((await request(reportReview, { headers: { Cookie: anonymousCookie } })).status, 302);
 
         const admin = await signedSession(owner);
@@ -370,11 +388,24 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal((await request('/program/admin', {
             headers: { Cookie: admin.cookie.replace('connect.sid', '__Host-ptd-program') }
         })).status, 302);
-        assert.equal((await request('/program/admin', { headers: { Cookie: admin.cookie } })).status, 200);
+        const adminDirectory = await request('/program/admin', { headers: { Cookie: admin.cookie } });
+        assert.equal(adminDirectory.status, 200);
+        const adminNonce = adminDirectory.headers.get('content-security-policy').match(/script-src 'nonce-([^']+)'/)[1];
+        const adminHtml = await adminDirectory.text();
+        assert.ok(adminHtml.includes('nonce="' + adminNonce + '" src="/program/assets/program-admin.js"'));
+        assert.ok(adminHtml.includes('href="/program/assets/program-admin.css"'));
+        assert.match(adminHtml, /Add affiliate/);
+        const adminScript = await request('/program/assets/program-admin.js');
+        assert.equal(adminScript.status, 200);
+        assert.match(adminScript.headers.get('content-type'), /javascript/);
+        const adminStyles = await request('/program/assets/program-admin.css');
+        assert.equal(adminStyles.status, 200);
+        assert.match(adminStyles.headers.get('content-type'), /^text\/css\b/);
         assert.equal((await request('/program/admin', { headers: { Cookie: nonAdmin.cookie } })).status, 403);
         assert.match(await (await request('/program/admin/' + profile.slug, { headers: { Cookie: admin.cookie } })).text(), /Recent notification deliveries/);
         assert.equal((await request('/program/integration/' + other.slug, { headers: { Cookie: rep.cookie } })).status, 403);
         assert.equal((await request('/program/integration/' + profile.slug, { headers: { Cookie: rep.cookie } })).status, 200);
+        assert.doesNotMatch(review.headers.get('content-security-policy'), /script-src/);
         assert.equal((await request('/program/report-review/' + seedReport, { headers: { Cookie: nonAdmin.cookie } })).status, 200);
         assert.equal((await request('/program/report-requests/' + seedReport, { headers: { Cookie: customer.cookie } })).status, 200);
         assert.equal((await request('/program/review/1', { headers: { Cookie: nonAdmin.cookie } })).status, 404);
@@ -384,6 +415,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
         });
         assert.equal(unsafe.status, 403);
+        assert.equal((await request('/program/integration/' + profile.slug, {
+            method: 'POST', headers: { Cookie: rep.cookie, Origin: 'null' },
+            body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })
+        })).status, 403);
         assert.equal((await request('/program/integration/' + profile.slug, {
             method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
             body: new URLSearchParams({ _csrf: '0'.repeat(64), action: 'issue' })
@@ -786,5 +821,39 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await admin.click('Change status or tier', ['remove']);
         await admin.click('Remove');
         assert.equal((await orgs.inspect(owner, slug, true)).status, 'removed');
+    });
+
+    await t.test('organization forms save multiline descriptions and the public directory escapes them', async () => {
+        const adminPath = '/program/admin';
+        const admin = await signedSession(owner, adminPath);
+        const slug = 'multiline-profile';
+        const editPath = adminPath + '/' + slug;
+        const form = {
+            _csrf: admin.csrf, slug, name: 'Multiline Profile', website: 'https://multiline.example',
+            representatives: ids.rep, listed: 'yes'
+        };
+        const submit = (path, fields) => request(path, {
+            method: 'POST', headers: { Cookie: admin.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ ...form, ...fields })
+        });
+
+        const created = await submit(adminPath, { description: 'First line\r\n\r\nSecond line' });
+        assert.equal(created.status, 303);
+        assert.equal(created.headers.get('location'), editPath);
+        assert.equal((await orgs.inspect(owner, slug, true)).description, 'First line\n\nSecond line');
+
+        for (const description of ['First\u0000line\nSecond line', 'a'.repeat(399) + '\nzz']) {
+            assert.equal((await submit(editPath, { action: 'edit', description })).status, 400);
+        }
+        assert.equal((await orgs.inspect(owner, slug, true)).description, 'First line\n\nSecond line');
+
+        const edited = await submit(editPath, { action: 'edit', description: 'Updated & ready\n<second line>' });
+        assert.equal(edited.status, 303);
+        const savedProfile = await request(editPath, { headers: { Cookie: admin.cookie } });
+        assert.match(await savedProfile.text(), /Updated &amp; ready\n&lt;second line&gt;<\/textarea>/);
+
+        await orgs.status(owner, slug, 'active', true);
+        const directory = await request('/partners');
+        assert.match(await directory.text(), /<p>Updated &amp; ready\n&lt;second line&gt;<\/p>/);
     });
 });

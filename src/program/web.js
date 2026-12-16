@@ -69,7 +69,8 @@ function api(program) {
 function privateHeaders(req, res, next) {
     res.set({
         'Cache-Control': 'no-store',
-        'Referrer-Policy': 'no-referrer',
+        // Same-origin form submissions must carry their Origin for the CSRF check.
+        'Referrer-Policy': 'same-origin',
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
         'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -82,18 +83,14 @@ function website(config, { orgs, checks, settings }) {
     const router = express.Router();
 
     app.get('/partners', async (req, res) => {
-        const imageSources = [...settings.logoOrigins].filter(origin => /^https:\/\/[A-Za-z0-9.:[\]-]+$/.test(origin));
+        res.locals.directoryScriptNonce = randomBytes(18).toString('base64');
         res.set({
             'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-            'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self' " + imageSources.join(' ') +
-                "; base-uri 'none'; frame-ancestors 'none'"
+            'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self' https:; base-uri 'none'; frame-ancestors 'none'; " +
+                "script-src 'nonce-" + res.locals.directoryScriptNonce + "'"
         });
         try {
             const organizations = await orgs.publicList();
-            // A logo origin can be retired without editing every public profile.
-            for (const org of [...organizations.partners, ...organizations.affiliates]) {
-                if (org.logo && !settings.logoOrigins.has(new URL(org.logo).origin)) org.logo = null;
-            }
             return res.render('program/partners', { config, ...organizations, unavailable: false, inquiries: settings.inquiries });
         } catch {
             console.error('[PTD Program] Public directory failed.');
@@ -129,6 +126,15 @@ function website(config, { orgs, checks, settings }) {
         name: body.name, website: body.website, description: body.description,
         representatives: body.representatives, guild: body.guild, logo: body.logo,
         listed: body.listed === 'yes', confirm: edit && body.confirm === 'yes'
+    });
+
+    router.use('/admin', (req, res, next) => {
+        if (req.method === 'GET' || req.method === 'HEAD') {
+            res.locals.adminScriptNonce = randomBytes(18).toString('base64');
+            res.set('Content-Security-Policy', res.get('Content-Security-Policy') +
+                "; script-src 'nonce-" + res.locals.adminScriptNonce + "'");
+        }
+        next();
     });
 
     router.get('/admin', wrap(async (req, res, actor) => {

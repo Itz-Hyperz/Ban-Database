@@ -1,6 +1,6 @@
 const {
     DAY, tiers, statuses, requireValue, choice, label, identifier, isDiscordId,
-    discordId, idList, httpsUrl, logoUrl, pageNumber, token, tokenDigest
+    discordId, idList, httpsUrl, pageNumber, token, tokenDigest
 } = require('./validation');
 
 const pageSize = 10;
@@ -66,9 +66,9 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     function profile(input, existing = {}) {
         const name = input.name === undefined ? existing.name : label(input.name, 100, 'display name');
         const website = input.website === undefined ? existing.website : httpsUrl(input.website);
-        const description = input.description === undefined ? existing.description : label(input.description, 400, 'description');
-        const logo = input.logo === undefined ? existing.logo || null : input.logo ? logoUrl(input.logo) : null;
-        requireValue(!input.logo || settings.logoOrigins.has(new URL(logo).origin), 'Use a configured logo host.');
+        const description = input.description === undefined ? existing.description :
+            label(input.description, 400, 'description', { allowNewlines: true });
+        const logo = input.logo === undefined ? existing.logo || null : input.logo ? httpsUrl(input.logo) : null;
         requireValue(name && website && description, 'Enter a name, website, and description.');
         requireValue(input.listed === undefined || typeof input.listed === 'boolean', 'Choose whether to list the organization.');
         return { name, website, description, logo, listed: input.listed ?? Boolean(existing.listed) };
@@ -153,7 +153,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     async function status(actor, slug, next, confirm, reason = '', expectedTier, expected) {
         admin(actor);
         choice(next, ['active', 'suspended', 'removed'], 'status');
-        reason = label(reason, 200, 'reason', true);
+        reason = label(reason, 200, 'reason', { optional: true });
         return db.transaction(async query => {
             const org = await bySlug(query, slug, true);
             requireCurrent(org, expected);
@@ -183,7 +183,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     async function tier(actor, slug, next, reason = '', expected) {
         admin(actor);
         choice(next, tiers, 'tier');
-        reason = label(reason, 170, 'reason', true);
+        reason = label(reason, 170, 'reason', { optional: true });
         return db.transaction(async query => {
             const org = await bySlug(query, slug, true);
             requireCurrent(org, expected);

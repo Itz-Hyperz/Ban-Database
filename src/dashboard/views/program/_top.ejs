@@ -7,9 +7,20 @@
     <link rel="icon" href="/program/assets/logo.png">
     <link rel="stylesheet" href="/program/assets/main.css">
     <link rel="stylesheet" href="/program/assets/program.css">
+    <% const isAdmin = typeof adminPage !== 'undefined' && adminPage; %>
+    <% const isDirectory = typeof publicDirectory !== 'undefined' && publicDirectory; %>
+    <% if (isAdmin) { %>
+        <link rel="stylesheet" href="/program/assets/program-admin.css">
+        <script defer nonce="<%= adminScriptNonce %>" src="/program/assets/program-admin.js"></script>
+    <% } %>
+    <% if (isDirectory) { %>
+        <link rel="stylesheet" href="/program/assets/program-directory.css">
+        <% if (!unavailable && (partners.length > 1 || affiliates.length > 1)) { %>
+            <script defer nonce="<%= directoryScriptNonce %>" src="/program/assets/program-directory.js"></script>
+        <% } %>
+    <% } %>
 </head>
 <body>
-    <% const isDirectory = typeof publicDirectory !== 'undefined' && publicDirectory; %>
     <nav class="navbar program-nav" aria-label="Program navigation">
         <div class="container-fluid program-nav-inner">
             <a class="navbar-brand" href="/">
@@ -23,5 +34,5 @@
             </ul>
         </div>
     </nav>
-    <main class="container1 program-page<%= isDirectory ? ' program-directory' : '' %>">
-        <h1 class="<%= isDirectory ? 'hero-title' : 'section-title' %>"><%= title %></h1>
+    <main class="container1 program-page<%= isDirectory ? ' program-directory' : '' %><%= isAdmin ? ' program-admin' : '' %>">
+        <% if (!isAdmin && !isDirectory) { %><h1 class="section-title"><%= title %></h1><% } %>

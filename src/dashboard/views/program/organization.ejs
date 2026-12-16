@@ -1,66 +1,175 @@
-<%- include('_top', { title: organization.name }) %>
-<p><a href="/program/admin">All organizations</a> · <a href="/program/integration/<%= organization.slug %>">Integration settings</a></p>
-<p><%= organization.slug %> · <%= organization.tier %> · <%= organization.status %></p>
-<dl>
-    <% for (const [label, stamp] of [['Registered', organization.created_at], ['Updated', organization.updated_at],
-        ['Last activated', organization.activated_at], ['Last suspended', organization.suspended_at], ['Removed', organization.removed_at]]) { %>
-        <% if (stamp) { %><dt><%= label %></dt><dd><%= new Date(stamp).toISOString() %></dd><% } %>
-    <% } %>
-</dl>
-<% if (organization.status !== 'removed') { %>
-    <section class="program-section">
-        <h2>Profile and representatives</h2>
-        <form method="post" class="program-form">
-            <%- include('_csrf') %>
-            <%- include('_profile') %>
-            <label class="program-check"><input type="checkbox" name="confirm" value="yes">
-                Confirm a guild change or representative removal and its verification access changes</label>
-            <button name="action" value="edit">Save profile</button>
-        </form>
+<%
+    const readOnly = organization.status === 'removed';
+    const timestamp = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+    const dates = [
+        ['Registered', organization.created_at], ['Updated', organization.updated_at],
+        ['Last activated', organization.activated_at], ['Last suspended', organization.suspended_at],
+        ['Removed', organization.removed_at]
+    ].filter(([, stamp]) => stamp);
+%>
+<%- include('_top', { title: organization.name, adminPage: true }) %>
+<a class="program-admin-back" href="/program/admin"><span aria-hidden="true">←</span> All organizations</a>
+<header class="program-admin-heading">
+    <div>
+        <h1><%= organization.name %></h1>
+        <div class="program-admin-subtitle">
+            <span class="program-admin-slug"><%= organization.slug %></span>
+            <%- include('_admin-badges', { org: organization }) %>
+        </div>
+    </div>
+    <div class="program-admin-actions">
+        <a class="program-admin-button" href="/program/integration/<%= organization.slug %>">Integration settings <span aria-hidden="true">↗</span></a>
+    </div>
+</header>
+
+<nav class="program-admin-tabs" aria-label="Organization sections" data-admin-tabs hidden>
+    <span class="program-admin-pill" aria-hidden="true"></span>
+    <a href="#overview" id="overview-tab">Overview</a>
+    <a href="#activity" id="activity-tab">Activity</a>
+</nav>
+
+<div class="program-admin-detail-grid" id="overview">
+    <section class="program-admin-panel" aria-labelledby="profile-title">
+        <div class="program-admin-panel-header">
+            <h2 id="profile-title">Organization profile</h2>
+        </div>
+        <% if (readOnly) { %>
+            <div class="program-admin-panel-body">
+                <p class="program-admin-notice">This organization was removed. Its profile is read-only.</p>
+                <dl class="program-admin-profile-details">
+                    <dt>Description</dt><dd class="program-admin-description"><%= organization.description %></dd>
+                    <dt>Website</dt><dd><%= organization.website %></dd>
+                    <dt>Representatives</dt><dd><%= organization.representatives.join(', ') || 'None' %></dd>
+                </dl>
+            </div>
+        <% } else { %>
+            <form method="post" class="program-admin-panel-body program-admin-form">
+                <%- include('_csrf') %>
+                <%- include('_profile') %>
+                <div class="program-admin-form-footer program-admin-full">
+                    <label class="program-check program-admin-muted">
+                        <input type="checkbox" name="confirm" value="yes"> Confirm changes to the approved server or removal of representatives
+                    </label>
+                    <button name="action" value="edit" class="program-admin-button program-admin-primary" data-magnetic data-progress><span>Save profile</span></button>
+                </div>
+            </form>
+        <% } %>
     </section>
-    <section class="program-section">
-        <h2>Lifecycle and tier</h2>
-        <form method="post" class="program-form">
-            <%- include('_csrf') %>
-            <label>New status <select name="status">
-                <option value="active">Active</option><option value="suspended">Suspended</option><option value="removed">Removed</option>
-            </select></label>
-            <label>Reason (optional) <input name="reason" maxlength="170"></label>
-            <label class="program-check"><input type="checkbox" name="confirm" value="yes"> Confirm suspension or removal and revoke verification access</label>
-            <button name="action" value="status">Update status</button>
-        </form>
-        <form method="post" class="program-inline">
-            <%- include('_csrf') %>
-            <label>New tier <select name="tier">
-                <% for (const tier of tiers) { %><option <%= organization.tier === tier ? 'selected' : '' %>><%= tier %></option><% } %>
-            </select></label>
-            <label>Reason (optional) <input name="reason" maxlength="170"></label>
-            <button name="action" value="tier">Update tier</button>
-        </form>
-    </section>
-<% } else { %>
-    <p>Representatives: <%= organization.representatives.join(', ') %></p>
-    <p><%= organization.description %> · <%= organization.website %></p>
+
+    <aside class="program-admin-stack" aria-label="Organization controls and verification">
+        <section class="program-admin-panel" aria-labelledby="verification-title">
+            <div class="program-admin-panel-header"><h2 id="verification-title">Verification setup</h2></div>
+            <div class="program-admin-panel-body">
+                <dl class="program-admin-summary-list">
+                    <div><dt>Discord roles</dt><dd><%= organization.roles.length ? organization.roles.length + (organization.roles.length === 1 ? ' mapping' : ' mappings') : 'Not configured' %></dd></div>
+                    <div><dt>Store credential</dt><dd><%= organization.store?.current ? 'Active' : organization.store ? 'Expired' : 'Not configured' %></dd></div>
+                    <div><dt>Representative checks</dt><dd><%= organization.manual_enabled ? 'Enabled' : 'Disabled' %></dd></div>
+                </dl>
+                <details class="program-admin-verification">
+                    <summary>Integration details</summary>
+                    <%- include('_integration-status', { organization }) %>
+                </details>
+            </div>
+        </section>
+        <% if (!readOnly) { %>
+            <section class="program-admin-panel" aria-labelledby="settings-title">
+                <div class="program-admin-panel-header"><h2 id="settings-title">Status and tier</h2></div>
+                <div class="program-admin-panel-body program-admin-stack">
+                    <form id="organization-status-form" method="post" class="program-admin-small-form">
+                        <%- include('_csrf') %>
+                        <label>New status
+                            <select name="status" required>
+                                <% if (organization.status === 'pending') { %><option value="" selected disabled>Choose a status</option><% } %>
+                                <% for (const [key, label] of [['active', 'Active'], ['suspended', 'Suspended'], ['removed', 'Removed']]) { %>
+                                    <option value="<%= key %>" <%= organization.status === key ? 'selected' : '' %>><%= label %></option>
+                                <% } %>
+                            </select>
+                        </label>
+                        <label>Reason <span class="program-admin-field-note">Optional</span><input name="reason" maxlength="170"></label>
+                        <label class="program-check program-admin-muted">
+                            <input type="checkbox" name="confirm" value="yes"> Confirm suspension or removal and revoke verification access
+                        </label>
+                        <button name="action" value="status" class="program-admin-button" data-progress><span>Update status</span></button>
+                    </form>
+                    <form method="post" class="program-admin-small-form program-admin-separated">
+                        <%- include('_csrf') %>
+                        <label>New tier
+                            <select name="tier">
+                                <% for (const tier of tiers) { %>
+                                    <option value="<%= tier %>" <%= organization.tier === tier ? 'selected' : '' %>><%= tier === 'partner' ? 'Partner' : 'Affiliate' %></option>
+                                <% } %>
+                            </select>
+                        </label>
+                        <label>Reason <span class="program-admin-field-note">Optional</span><input name="reason" maxlength="170"></label>
+                        <button name="action" value="tier" class="program-admin-button" data-progress><span>Update tier</span></button>
+                    </form>
+                </div>
+            </section>
+        <% } %>
+    </aside>
+</div>
+
+<div class="program-admin-activity-grid" id="activity">
+    <details class="program-admin-panel program-admin-details" open>
+        <summary><h2>Recent administrative changes</h2></summary>
+        <div class="program-admin-panel-body">
+            <% if (dates.length) { %>
+                <dl class="program-admin-summary-list">
+                    <% for (const [label, stamp] of dates) { %>
+                        <div><dt><%= label %></dt><dd><time datetime="<%= new Date(stamp).toISOString() %>"><%= timestamp.format(new Date(stamp)) %> UTC</time></dd></div>
+                    <% } %>
+                </dl>
+            <% } %>
+            <% if (organization.changes.length) { %>
+                <ul class="program-admin-activity">
+                    <% for (const change of organization.changes) { %>
+                        <li>
+                            <strong><%= change.action.replaceAll('_', ' ') %></strong>
+                            <span><time datetime="<%= new Date(change.created_at).toISOString() %>"><%= timestamp.format(new Date(change.created_at)) %> UTC</time> · <%= change.actor_id %></span>
+                            <% if (change.detail) { %><p><%= change.detail %></p><% } %>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="program-admin-muted">No changes are recorded.</p><% } %>
+        </div>
+    </details>
+    <details class="program-admin-panel program-admin-details" open>
+        <summary><h2>Recent notification deliveries</h2></summary>
+        <div class="program-admin-panel-body">
+            <% if (organization.deliveries.length) { %>
+                <ul class="program-admin-activity">
+                    <% for (const delivery of organization.deliveries) { %>
+                        <li>
+                            <strong><%= delivery.action.replaceAll('_', ' ') %></strong>
+                            <span><%= delivery.audience.replaceAll('_', ' ') %> · <%= delivery.destination %> · <%= delivery.state %><%= delivery.failure ? ' (' + delivery.failure.replaceAll('_', ' ') + ')' : '' %></span>
+                            <span><time datetime="<%= new Date(delivery.updated_at).toISOString() %>"><%= timestamp.format(new Date(delivery.updated_at)) %> UTC</time></span>
+                        </li>
+                    <% } %>
+                </ul>
+            <% } else { %><p class="program-admin-muted">No notifications are recorded.</p><% } %>
+            <% if (!readOnly) { %>
+                <form method="post" class="program-admin-notification-action">
+                    <%- include('_csrf') %>
+                    <button name="action" value="resend" class="program-admin-button" data-progress><span>Resend onboarding</span></button>
+                </form>
+            <% } %>
+        </div>
+    </details>
+</div>
+<% if (!readOnly) { %>
+    <dialog class="program-admin-dialog" aria-labelledby="remove-title" aria-describedby="remove-description" data-remove-dialog>
+        <h2 id="remove-title">Remove <%= organization.name %>?</h2>
+        <p id="remove-description">This permanently removes the organization, hides its listing, clears its role mappings, and revokes verification access and the store credential.</p>
+        <div class="program-admin-actions">
+            <button class="program-admin-button" type="button" data-remove-cancel autofocus>Cancel</button>
+            <button class="program-admin-button program-admin-danger program-admin-hold" type="button" data-remove-hold aria-describedby="hold-help"><span>Hold to remove</span></button>
+        </div>
+        <p id="hold-help" class="program-admin-muted">Hold for one second. Release early to cancel.</p>
+        <details class="program-admin-remove-alternative">
+            <summary>Confirm without holding</summary>
+            <label class="program-check"><input type="checkbox" data-remove-check> I understand this is permanent</label>
+            <button type="button" class="program-admin-button program-admin-danger" data-remove-submit disabled>Remove organization</button>
+        </details>
+    </dialog>
 <% } %>
-<section class="program-section">
-    <h2>Verification setup</h2>
-    <%- include('_integration-status', { organization }) %>
-</section>
-<section class="program-section">
-    <h2>Recent administrative changes</h2>
-    <ul><% for (const change of organization.changes) { %>
-        <li><%= change.action.replaceAll('_', ' ') %> · <%= change.actor_id %> · <%= new Date(change.created_at).toISOString() %>
-            <%= change.detail || '' %></li>
-    <% } %></ul>
-    <h2>Recent notification deliveries</h2>
-    <% if (!organization.deliveries.length) { %><p>No notifications are recorded.</p><% } %>
-    <ul><% for (const delivery of organization.deliveries) { %>
-        <li><%= delivery.action.replaceAll('_', ' ') %> · <%= delivery.audience.replaceAll('_', ' ') %>
-            <%= delivery.destination %> · <%= delivery.state %><%= delivery.failure ? ' (' + delivery.failure + ')' : '' %>
-            · <%= new Date(delivery.updated_at).toISOString() %></li>
-    <% } %></ul>
-    <% if (organization.status !== 'removed') { %>
-        <form method="post"><%- include('_csrf') %><button name="action" value="resend">Resend onboarding</button></form>
-    <% } %>
-</section>
 <%- include('_end') %>

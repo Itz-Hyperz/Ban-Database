@@ -1,0 +1,5 @@
+<% const statusLabels = { pending: 'Pending setup', active: 'Active', suspended: 'Suspended', removed: 'Removed' }; %>
+<span class="program-admin-badges">
+    <span class="program-admin-badge <%= org.tier === 'partner' ? 'program-admin-partner' : '' %>"><%= org.tier === 'partner' ? 'Partner' : 'Affiliate' %></span>
+    <span class="program-admin-badge program-admin-<%= org.status %>"><%= statusLabels[org.status] %></span>
+</span>

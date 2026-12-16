@@ -39,7 +39,6 @@ If a test system already ran the early draft with prefixed table names, stop the
 | `PTD_PROGRAM_ENABLED` | Set to `1` to enable Discord commands, program pages, the store API, and the background jobs. The default is disabled. |
 | `PTD_PROGRAM_TRUSTED_PROXY_IPS` | Optional comma-separated individual IPv4 or IPv6 addresses for the store API when reverse proxies connect directly to Node from outside loopback. Leave unset when the proxy connects through loopback. |
 | `PTD_PROGRAM_RETENTION_DAYS` | Optional integer from 2 through 90. New case requests and their audit entries default to 30 days. Shortening the setting applies to new requests; an operator can shorten existing deadlines in SQL. |
-| `PTD_PROGRAM_LOGO_ORIGINS` | Optional comma-separated HTTPS image origins such as `https://images.ptd.example`. The PTD website origin is included. Host raster images at an approved origin. |
 | `PTD_PROGRAM_OWNER_CHANNEL` | Optional private Discord text channel ID for owner alerts. Restrict membership to authorized PTD operators. The worker rejects channels visible to the server’s everyone role. |
 | `PTD_PROGRAM_DOCS_URL` | Optional HTTPS integration-guide URL. Defaults to `/program/guide` on the website. |
 | `PTD_PROGRAM_SUPPORT_URL` | Optional HTTPS support destination included in onboarding and the guide. |
@@ -51,7 +50,7 @@ There is no automatic database rollback when the feature is disabled. To pause t
 
 1. Open `/organization admin` and choose **Add affiliate**. Enter the externally approved organization’s name, HTTPS website, short public description, and representative Discord IDs. Enter a server ID for Discord role verification, or leave it blank for a store-only organization. PTD generates a stable slug for new registrations.
 2. Read the onboarding delivery status on the organization’s panel. Use **Refresh delivery** while a send is pending. If the recipient blocked DMs, ask them to enable DMs and choose **Resend onboarding** after the one-minute cooldown.
-3. Use **Browse organizations** to open an existing affiliate or partner. Choose **Edit details** to update its core profile and access. **Profile and audit details** opens the authenticated dashboard for listing approval, logo changes, and detailed audit and delivery history.
+3. Use **Browse organizations** to open an existing affiliate or partner. Choose **Edit details** to update its core profile and access. **Profile and audit details** opens the authenticated dashboard for listing approval, logo changes, and detailed audit and delivery history. The logo field accepts a direct HTTPS image URL from any host.
 4. Choose **Activate** after the representative has configured Discord roles. Activate a store-only organization so its representative can issue a credential. Use the same action menu to suspend, reactivate, promote, demote, or permanently remove an organization. Review and confirm the named organization and change before applying it.
 
 | Command | Use |
