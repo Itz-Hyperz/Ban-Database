@@ -229,12 +229,9 @@ const organizationCommand = {
 };
 
 function customerSummary(row) {
-    const indicator = row.source ? sourceNames[row.source] : 'No source available';
-    const times = row.verifiedAt
-        ? '\nChecked <t:' + Math.floor(row.verifiedAt / 1000) + ':f> · Fresh until <t:' + Math.floor(row.freshUntil / 1000) + ':f>'
-        : row.requestedAt ? '\nRequested <t:' + Math.floor(row.requestedAt / 1000) + ':f>' : '';
+    const checked = row.checkedAt ? '\nChecked <t:' + Math.floor(row.checkedAt / 1000) + ':f>' : '';
     return '**' + safe(row.name) + '** (' + row.tier + ') · `' + row.product + '`\n**' + row.status.replaceAll('_', ' ') + '** · ' +
-        indicator + '. ' + (row.message || explanations[row.status]) + times;
+        sourceNames.discord + '. ' + (row.message || explanations[row.status]) + checked;
 }
 
 const caseOption = option('case', 'ID of the open report', 'INTEGER', true, { minValue: 1, maxValue: 2147483647 });
@@ -246,8 +243,7 @@ const customerCommand = {
             sub('check', 'Check the reported user against one organization’s Discord role mapping', [
                 caseOption,
                 option('organization', 'Active affiliate or partner slug', 'STRING', true, { autocomplete: true, maxLength: 48 }),
-                product,
-                option('notify', 'Send the reported user a private authorization link if needed', 'BOOLEAN')
+                product
             ])
         ]
     },
@@ -271,16 +267,8 @@ const customerCommand = {
             const embed = new MessageEmbed().setColor(client.config.themeColor).setTitle('Customer verification for report #' + id)
                 .setURL(settings.origin + '/program/report-review/' + id);
             const row = await checks.reportCheck(id, actor, options.getString('organization', true),
-                options.getString('product') ?? undefined, 'discord', options.getBoolean('notify'));
+                options.getString('product') ?? undefined, 'discord');
             embed.setDescription(customerSummary(row));
-            if (row.path) {
-                const delivery = {
-                    sent: 'A private Discord invitation was sent.',
-                    failed: 'Discord delivery failed. Share the authorization link privately.',
-                    already_requested: 'An invitation was already requested. Share the authorization link privately if needed.'
-                }[row.delivery] || 'Share the authorization link privately with the reported user.';
-                embed.addFields({ name: 'Customer authorization', value: delivery + '\n<' + settings.origin + row.path + '>' });
-            }
             return { embeds: [embed] };
         });
     }

@@ -25,7 +25,7 @@
             <label>Verification method <select name="source">
                 <% for (const source of sources) { %><option value="<%= source %>"><%= sourceNames[source] %></option><% } %>
             </select></label>
-            <label class="program-check"><input type="checkbox" name="notify" value="yes"> Send a private authorization link if needed</label>
+            <label class="program-check"><input type="checkbox" name="notify" value="yes"> Send an authorization link for store or representative verification</label>
             <button name="action" value="check-scope">Check customer</button>
         </form>
     </section>

@@ -1,9 +1,9 @@
 <h3><%= row.name %> · <%= row.tier %> · <%= row.product %></h3>
 <p><%= sourceNames[row.source] || 'No source available' %> · <strong><%= row.status.replaceAll('_', ' ') %></strong></p>
 <p><%= row.message || explanations[row.status] %></p>
-<% if (row.requestedAt || row.verifiedAt) { %>
-    <p>Requested <%= new Date(row.requestedAt).toISOString() %>
-        <% if (row.verifiedAt) { %> · Checked <%= new Date(row.verifiedAt).toISOString() %><% } %>
+<% if (row.requestedAt || row.verifiedAt || row.checkedAt) { %>
+    <p><% if (row.requestedAt) { %>Requested <%= new Date(row.requestedAt).toISOString() %><% } %>
+        <% if (row.verifiedAt || row.checkedAt) { %><%= row.requestedAt ? ' · ' : '' %>Checked <%= new Date(row.verifiedAt || row.checkedAt).toISOString() %><% } %>
         <% if (row.freshUntil) { %> · Freshness deadline <%= new Date(row.freshUntil).toISOString() %><% } %>
     </p>
 <% } %>

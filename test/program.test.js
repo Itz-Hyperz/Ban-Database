@@ -186,16 +186,16 @@ test('customer command responses are ephemeral', async () => {
     assert.deepEqual(replies[0].allowedMentions.parse, []);
     interaction.options.getSubcommand = () => 'check';
     interaction.options.getString = name => ({ organization: 'example-studio', product: 'example-editor' })[name] ?? null;
-    interaction.options.getBoolean = () => true;
     await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' }, checks: {
         reportCheck: async (...args) => {
-            assert.deepEqual(args, [21, botId, 'example-studio', 'example-editor', 'discord', true]);
+            assert.deepEqual(args, [21, botId, 'example-studio', 'example-editor', 'discord']);
             return { name: 'Example Studio', tier: 'affiliate', product: 'example-editor', source: 'discord',
-                status: 'awaiting_consent', path: '/program/report-requests/21' };
+                status: 'verified', message: 'The reported user has a mapped Discord role for this scope.', checkedAt: 1700000000000 };
         }
     } } }, null, interaction);
     assert.deepEqual(deferred[1], { ephemeral: true });
-    assert.match(replies[1].embeds[0].fields[0].value, /\/program\/report-requests\/21/);
+    assert.match(replies[1].embeds[0].description, /mapped Discord role.*\nChecked <t:1700000000:f>/);
+    assert.equal(replies[1].embeds[0].fields.length, 0);
 });
 
 test('Discord adapter only fetches the bot and one authorized member and treats missing evidence as inconclusive', async () => {

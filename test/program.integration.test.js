@@ -150,7 +150,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             assert.equal(guild, ids.guild);
             assert.ok([ids.customer, ids.reported].includes(user));
             assert.ok(roles.includes(ids.role));
-            discordLookups.push(user);
+            discordLookups.push({ guild, roles, user });
             await beforeDiscordResult();
             return verifyResult;
         },
@@ -420,28 +420,29 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(unmapped.status, 'unavailable');
         assert.match(unmapped.message, /No Discord role is mapped/);
         assert.equal(unmapped.path, undefined);
-        const offered = await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true);
-        assert.equal(offered.status, 'awaiting_consent');
-        assert.equal(offered.delivery, 'sent');
-        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true)).delivery, 'already_requested');
-        assert.equal(deliveries.filter(row => row.audience === 'customer' && row.recipient === ids.reported).length, 1);
+        const legacyRequest = await checks.create(id, ids.staff, profile.slug, 'general', 'discord');
         assert.equal(discordLookups.length, beforeConsent);
         await assert.rejects(checks.create(scope, ids.reported, profile.slug, 'general', 'discord'), { code: 'forbidden' });
-        await assert.rejects(checks.customerAction(scope, ids.stranger, offered.id, 'consent'), { code: 'not_found' });
-        await assert.rejects(checks.customerAction(unrelated, ids.reported, offered.id, 'consent'), { code: 'not_found' });
-        await checks.customerAction(scope, ids.reported, offered.id, 'consent');
+        await assert.rejects(checks.customerAction(scope, ids.stranger, legacyRequest, 'consent'), { code: 'not_found' });
+        await assert.rejects(checks.customerAction(unrelated, ids.reported, legacyRequest, 'consent'), { code: 'not_found' });
+        await checks.customerAction(scope, ids.reported, legacyRequest, 'consent');
         verifyResult = 'unavailable';
-        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general')).status, 'unavailable');
+        assert.equal((await checks.discordCheck(id, ids.staff, legacyRequest)).status, 'unavailable');
         verifyResult = 'verified';
-        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general')).status, 'verified');
-        assert.deepEqual(discordLookups.slice(beforeConsent), [ids.reported, ids.reported]);
+        assert.equal((await checks.discordCheck(id, ids.staff, legacyRequest)).status, 'verified');
+        assert.deepEqual(discordLookups.slice(beforeConsent).map(lookup => lookup.user), [ids.reported, ids.reported]);
 
-        const manual = await checks.reportCheck(id, ids.staff, other.slug, 'general', 'manual');
+        const manual = await checks.reportCheck(id, ids.staff, other.slug, 'general', 'manual', true);
+        assert.equal(manual.status, 'awaiting_consent');
+        assert.equal(manual.delivery, 'sent');
+        assert.equal((await checks.reportCheck(id, ids.staff, other.slug, 'general', 'manual', true)).delivery, 'already_requested');
+        assert.equal(deliveries.filter(row => row.audience === 'customer' && row.recipient === ids.reported).length, 1);
         await checks.customerAction(scope, ids.reported, manual.id, 'consent');
         const manualCode = await checks.customerAction(scope, ids.reported, manual.id, 'code');
         assert.equal((await checks.attest(ids.otherRep, other.slug, manualCode.code, 'general', 'verified')).status, 'verified');
         const storeKey = (await orgs.credential(ids.rep, profile.slug, 'rotate', true)).token;
         const store = await checks.reportCheck(id, ids.staff, profile.slug, 'example-editor', 'store');
+        assert.equal(store.status, 'awaiting_consent');
         await checks.customerAction(scope, ids.reported, store.id, 'consent');
         const storeCode = await checks.customerAction(scope, ids.reported, store.id, 'code');
         assert.equal((await storeResult(storeKey, { code: storeCode.code, product: 'example-editor', status: 'verified' })).status, 200);
@@ -475,19 +476,59 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.every(row => row.organization !== other.slug));
         time += DAY + 1;
         assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.every(row => row.status === 'expired'));
-        await checks.invalidate(scope, ids.staff, offered.id, true);
+        await checks.invalidate(scope, ids.staff, legacyRequest, true);
         assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.some(row => row.status === 'revoked'));
 
         const [legacy] = await db.query('SELECT status, reason FROM reports WHERE reportid = ?', [id]);
         assert.deepEqual({ ...legacy }, { status: 0, reason: 'Synthetic report' });
-        const [auditRow] = await db.query('SELECT actor_id, action, product, outcome FROM report_verification_audit ' +
-            'WHERE report_id = ? AND outcome = ?', [id, 'verified']);
-        assert.deepEqual({ ...auditRow }, { actor_id: ids.staff, action: 'customer_check', product: 'general', outcome: 'verified' });
         await db.query('UPDATE reports SET userid = ? WHERE reportid = ?', [ids.stranger, id]);
         await assert.rejects(checks.reportAffiliations(id, ids.staff), { code: 'not_found' });
         await db.query('UPDATE reports SET userid = ?, status = 2 WHERE reportid = ?', [ids.reported, id]);
         await assert.rejects(checks.reportCheck(id, ids.staff, profile.slug), { code: 'report_closed' });
         await checks.customerAction(scope, ids.reported, store.id, 'withdraw');
+    });
+
+    await t.test('staff check a live Discord role on the report subject without creating a consent request', async () => {
+        const { insertId: id } = await db.query('INSERT INTO reports (status, userid, reportedby, reason) VALUES (0, ?, ?, ?)',
+            [ids.reported, ids.customer, 'Live role check fixture']);
+        await checks.linkReport(id);
+        const start = discordLookups.length;
+        const sent = deliveries.length;
+        await assert.rejects(checks.reportCheck(id, ids.rep, profile.slug), { code: 'forbidden' });
+        assert.equal(discordLookups.length, start);
+
+        const mapped = await checks.reportCheck(id, ids.staff, profile.slug, 'example-editor', 'discord', true);
+        assert.equal(mapped.status, 'verified');
+        assert.equal(mapped.checkedAt, time);
+        assert.equal(mapped.path, undefined);
+        assert.deepEqual(discordLookups.at(-1), { guild: ids.guild, roles: [ids.role], user: ids.reported });
+
+        const path = '/program/report-review/' + id;
+        const staff = await signedSession(ids.staff, path);
+        verifyResult = 'not_confirmed';
+        const general = await request(path, {
+            method: 'POST', headers: { Cookie: staff.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: staff.csrf, action: 'check-scope', slug: profile.slug, notify: 'yes' })
+        });
+        assert.equal(general.status, 200);
+        assert.match(await general.text(), /No mapped Discord role was found for the reported user/);
+        assert.deepEqual(discordLookups.at(-1), { guild: ids.guild, roles: [ids.role, ids.role2], user: ids.reported });
+        assert.equal(discordLookups.length, start + 2);
+        assert.equal(deliveries.length, sent);
+        assert.deepEqual(await db.query('SELECT id FROM verifications WHERE report_id = ?', [id]), []);
+        const audit = await db.query('SELECT actor_id, action, product, outcome FROM report_verification_audit WHERE report_id = ? ORDER BY id', [id]);
+        assert.deepEqual(audit.map(row => ({ ...row })), [
+            { actor_id: ids.staff, action: 'customer_check', product: 'example-editor', outcome: 'verified' },
+            { actor_id: ids.staff, action: 'customer_check', product: 'general', outcome: 'not_confirmed' }
+        ]);
+
+        beforeDiscordResult = () => db.query('UPDATE reports SET status = 2 WHERE reportid = ?', [id]);
+        try {
+            await assert.rejects(checks.reportCheck(id, ids.staff, profile.slug, 'example-editor'), { code: 'report_closed' });
+        } finally {
+            beforeDiscordResult = async () => {};
+            verifyResult = 'verified';
+        }
     });
 
     await t.test('store isolation, idempotency, credential revocation, manual fallback, lifecycle and retention', async () => {
