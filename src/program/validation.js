@@ -23,11 +23,12 @@ function choice(value, choices, name) {
     return value;
 }
 
-function label(value, max, name, optional = false) {
+function label(value, max, name, { optional = false, allowNewlines = false } = {}) {
     requireValue(typeof value === 'string', 'Enter a valid ' + name + '.');
-    const trimmed = value.trim();
+    const trimmed = (allowNewlines ? value.replace(/\r\n?/g, '\n') : value).trim();
+    const controlCharacters = allowNewlines ? /[\u0000-\u0009\u000b-\u001f\u007f]/u : /[\u0000-\u001f\u007f]/u;
     requireValue((optional || trimmed.length > 0) && trimmed.length <= max &&
-        !/[\u0000-\u001f\u007f]/u.test(trimmed), 'Enter a valid ' + name + ' (up to ' + max + ' characters).');
+        !controlCharacters.test(trimmed), 'Enter a valid ' + name + ' (up to ' + max + ' characters).');
     return trimmed;
 }
 

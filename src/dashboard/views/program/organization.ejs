@@ -37,7 +37,7 @@
             <div class="program-admin-panel-body">
                 <p class="program-admin-notice">This organization was removed. Its profile is read-only.</p>
                 <dl class="program-admin-profile-details">
-                    <dt>Description</dt><dd><%= organization.description %></dd>
+                    <dt>Description</dt><dd class="program-admin-description"><%= organization.description %></dd>
                     <dt>Website</dt><dd><%= organization.website %></dd>
                     <dt>Representatives</dt><dd><%= organization.representatives.join(', ') || 'None' %></dd>
                 </dl>

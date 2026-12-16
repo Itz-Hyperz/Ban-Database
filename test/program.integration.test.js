@@ -822,4 +822,38 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await admin.click('Remove');
         assert.equal((await orgs.inspect(owner, slug, true)).status, 'removed');
     });
+
+    await t.test('organization forms save multiline descriptions and the public directory escapes them', async () => {
+        const adminPath = '/program/admin';
+        const admin = await signedSession(owner, adminPath);
+        const slug = 'multiline-profile';
+        const editPath = adminPath + '/' + slug;
+        const form = {
+            _csrf: admin.csrf, slug, name: 'Multiline Profile', website: 'https://multiline.example',
+            representatives: ids.rep, listed: 'yes'
+        };
+        const submit = (path, fields) => request(path, {
+            method: 'POST', headers: { Cookie: admin.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ ...form, ...fields })
+        });
+
+        const created = await submit(adminPath, { description: 'First line\r\n\r\nSecond line' });
+        assert.equal(created.status, 303);
+        assert.equal(created.headers.get('location'), editPath);
+        assert.equal((await orgs.inspect(owner, slug, true)).description, 'First line\n\nSecond line');
+
+        for (const description of ['First\u0000line\nSecond line', 'a'.repeat(399) + '\nzz']) {
+            assert.equal((await submit(editPath, { action: 'edit', description })).status, 400);
+        }
+        assert.equal((await orgs.inspect(owner, slug, true)).description, 'First line\n\nSecond line');
+
+        const edited = await submit(editPath, { action: 'edit', description: 'Updated & ready\n<second line>' });
+        assert.equal(edited.status, 303);
+        const savedProfile = await request(editPath, { headers: { Cookie: admin.cookie } });
+        assert.match(await savedProfile.text(), /Updated &amp; ready\n&lt;second line&gt;<\/textarea>/);
+
+        await orgs.status(owner, slug, 'active', true);
+        const directory = await request('/partners');
+        assert.match(await directory.text(), /<p>Updated &amp; ready\n&lt;second line&gt;<\/p>/);
+    });
 });

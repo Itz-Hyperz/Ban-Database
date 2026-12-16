@@ -284,6 +284,7 @@
 .program-admin-summary-list dt, .program-admin-profile-details dt { color: var(--text-secondary); }
 .program-admin-summary-list dd, .program-admin-profile-details dd { margin: 0; }
 .program-admin-profile-details dd + dt { margin-top: .8rem; }
+.program-admin-description { white-space: pre-line; }
 .program-admin-notice { margin-top: 0; color: var(--text-secondary); }
 .program-admin-verification { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid var(--border); font-size: .83rem; }
 .program-admin-verification summary, .program-admin-remove-alternative summary { cursor: pointer; color: var(--text-secondary); }
