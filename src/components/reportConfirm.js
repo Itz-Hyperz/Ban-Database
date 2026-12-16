@@ -22,6 +22,6 @@ module.exports = async function(client, con, interaction, data) {
             .setStyle('SECONDARY')
     )
 
-    await channel.send({ embeds: [embed], components: [buttons] }).catch(e => {});
+    await require('../program/report-delivery')(client, channel, embed, buttons).catch(e => {});
     return interaction.update({ content: "**Report Receieved!**", embeds: [], components: [], ephemeral: true }).catch(e => {});
 };

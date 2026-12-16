@@ -2,7 +2,12 @@ const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { promisify } = require('node:util');
 const mysql = require('mysql');
-const { tables, draftTables, schemaTag, inspectSchema, assertSchema } = require('../src/program/schema');
+const { tables, draftTables, schemaTag, reportTables, inspectSchema, reportLinkState, assertSchema } = require('../src/program/schema');
+
+async function readStatements(file) {
+    const sql = await readFile(join(__dirname, file), 'utf8');
+    return sql.trim().split(/;\s*(?=CREATE TABLE|ALTER TABLE|$)/i).filter(Boolean);
+}
 
 async function checkDraftColumns(query, statements) {
     const columns = await query('SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name FROM information_schema.COLUMNS ' +
@@ -30,8 +35,11 @@ async function migrate(query, { renameDraft = false } = {}) {
         if (schema.conflicts.length) {
             throw new Error('Migration refused to use conflicting tables: ' + schema.conflicts.join(', '));
         }
-        const sql = await readFile(join(__dirname, '001-affiliate-partner-program.sql'), 'utf8');
-        const statements = sql.trim().split(/;\s*(?=CREATE TABLE|$)/i).filter(Boolean);
+        const reportLink = await reportLinkState(query);
+        if (reportLink === 'conflict' || (reportLink === 'ready' && schema.report.length !== reportTables.length)) {
+            throw new Error('Migration refused to use an incompatible verification report link.');
+        }
+        const statements = await readStatements('001-affiliate-partner-program.sql');
         if (schema.draft.length) {
             if (!renameDraft || schema.current.length || schema.draft.length !== tables.length || schema.incompatibleDraft.length) {
                 throw new Error('Draft tables detected. Use --rename-draft-tables with the complete early-draft schema and no destination tables.');
@@ -45,6 +53,11 @@ async function migrate(query, { renameDraft = false } = {}) {
                 tables.flatMap((name, index) => [draftTables[index], name]));
         } else if (schema.current.length !== tables.length) {
             for (const statement of statements) {
+                await query(statement);
+            }
+        }
+        if (reportLink === 'missing') {
+            for (const statement of await readStatements('002-report-verification.sql')) {
                 await query(statement);
             }
         }

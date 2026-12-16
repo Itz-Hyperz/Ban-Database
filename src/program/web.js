@@ -1,6 +1,7 @@
 const express = require('express');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { ProgramError, requireValue, isDiscordId, choice, tiers, statuses, sources } = require('./validation');
+const { reportRef, sourceNames, explanations } = require('./report-verification');
 
 const schema = (value, keys) => {
     requireValue(value && !Array.isArray(value) && Object.keys(value).length === keys.length &&
@@ -196,27 +197,47 @@ function website(app, client) {
     }));
     router.get('/review', wrap(async (req, res, actor) => {
         requireValue(await orgs.staff(actor), 'Only PTD moderation staff can access review requests.', 403, 'forbidden');
-        if (req.query.appeal === undefined) return res.render('program/review');
+        if (req.query.appeal === undefined) return res.render('program/review', { kind: 'appeal' });
         requireValue(typeof req.query.appeal === 'string' && /^[1-9][0-9]{0,9}$/.test(req.query.appeal), 'Enter a valid appeal ID.');
         return res.redirect('/program/review/' + req.query.appeal);
     }));
+    router.get('/report-review', wrap(async (req, res, actor) => {
+        requireValue(await orgs.staff(actor, undefined, false), 'Only PTD moderation staff can access report reviews.', 403, 'forbidden');
+        if (req.query.report === undefined) return res.render('program/review', { kind: 'report' });
+        requireValue(typeof req.query.report === 'string' && /^[1-9][0-9]{0,9}$/.test(req.query.report),
+            'Enter a valid report ID.');
+        return res.redirect('/program/report-review/' + req.query.report);
+    }));
 
-    for (const [path, audience] of [['/appeals/:appeal', 'customer'], ['/review/:appeal', 'staff']]) {
-        router.get(path, wrap(async (req, res, actor) => {
-            const data = await checks.requests(req.params.appeal, actor, audience, req.query.page);
-            res.render('program/verification', { ...data, audience, sources, path: req.baseUrl + req.path });
-        }));
+    for (const [path, audience, report] of [
+        ['/appeals/:caseId', 'customer', false], ['/review/:caseId', 'staff', false],
+        ['/report-requests/:caseId', 'customer', true], ['/report-review/:caseId', 'staff', true]
+    ]) {
+        const scope = req => report ? reportRef(req.params.caseId) : req.params.caseId;
+        const renderCase = async (req, res, actor, checkResult = null) => {
+            const data = await checks.requests(scope(req), actor, audience, req.query.page);
+            const affiliations = report && audience === 'staff' && req.query.affiliations === '1'
+                ? await checks.reportAffiliations(req.params.caseId, actor, req.query.affiliationPage) : null;
+            return res.render('program/verification', { ...data, audience, sources, sourceNames, explanations,
+                path: req.baseUrl + req.path, affiliations, checkResult });
+        };
+        router.get(path, wrap(renderCase));
         router.post(path, wrap(async (req, res, actor) => {
-            const appeal = req.params.appeal;
+            const review = scope(req);
             const { action, slug, product, source, id } = req.body;
-            if (action === 'create') {
-                await checks.create(appeal, actor, audience, slug, product, source);
+            if (report && audience === 'staff' && action === 'check-scope') {
+                const result = await checks.reportCheck(req.params.caseId, actor, slug, product || 'general', source || undefined,
+                    req.body.notify === 'yes');
+                return renderCase(req, res, actor, result);
+            }
+            if (!report && action === 'create') {
+                await checks.create(review, actor, audience, slug, product, source);
             } else if (audience === 'staff') {
                 choice(action, ['check', 'invalidate'], 'staff verification action');
-                if (action === 'check') await checks.discordCheck(appeal, actor, id);
-                else await checks.invalidate(appeal, actor, id, req.body.confirm === 'yes');
+                if (action === 'check') await checks.discordCheck(review, actor, id);
+                else await checks.invalidate(review, actor, id, req.body.confirm === 'yes');
             } else {
-                const data = await checks.customerAction(appeal, actor, id, action);
+                const data = await checks.customerAction(review, actor, id, action);
                 if (data) {
                     const destination = data.source === 'store' ? 'the organization’s official store in your signed-in session' :
                         'an authorized representative through the organization’s official support channel';

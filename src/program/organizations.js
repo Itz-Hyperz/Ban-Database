@@ -17,8 +17,8 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         requireValue(isAdmin(actor), 'Only designated PTD administrators can do that.', 403, 'forbidden');
     }
 
-    async function staff(actor, query = db.query) {
-        return isDiscordId(actor) && (isAdmin(actor) ||
+    async function staff(actor, query = db.query, allowOwner = true) {
+        return isDiscordId(actor) && ((allowOwner && isAdmin(actor)) ||
             (await query('SELECT 1 FROM staff WHERE userid = ? LIMIT 1', [actor])).length > 0);
     }
 
@@ -94,7 +94,8 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     async function register(actor, input) {
         admin(actor);
         const slug = identifier(input.slug);
-        const tier = choice(input.tier, tiers, 'tier');
+        requireValue(input.tier === undefined || input.tier === 'affiliate', 'Register an affiliate first, then use the tier change action.');
+        const tier = 'affiliate';
         const reps = idList(input.representatives, 10);
         const guild = input.guild ? discordId(input.guild) : null;
         const { name, website, description, logo, listed } = profile(input);

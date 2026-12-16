@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Collection, ApplicationCommand } = require('discord.js');
+const discord = require('discord.js');
+const { Collection, ApplicationCommand } = discord;
 const { readSettings } = require('../src/program');
 const discordAdapter = require('../src/program/discord');
 const { httpsUrl, logoUrl, token, tokenDigest, idList, identifier, isDiscordId } = require('../src/program/validation');
@@ -36,7 +37,7 @@ test('program settings and identity validation', () => {
 });
 
 test('program slash schemas serialize through Discord.js 13', () => {
-    for (const name of ['affiliate', 'partner', 'organization']) {
+    for (const name of ['affiliate', 'partner', 'organization', 'customer']) {
         const command = require('../src/commands/slash/' + name);
         const transformed = command.info.options.map(option => ApplicationCommand.transformOption(option));
         for (const option of transformed) {
@@ -48,7 +49,70 @@ test('program slash schemas serialize through Discord.js 13', () => {
             }
         }
         assert.equal(command.info.dmPermission, false);
+        if (name === 'partner') assert.ok(!transformed.some(option => option.name === 'add'));
+        if (name === 'customer') assert.deepEqual(transformed.map(option => option.name), ['check', 'affiliations']);
     }
+});
+
+test('report posting adds a staff review link without waiting for verification setup', async () => {
+    const calls = [];
+    const messages = [];
+    let finish;
+    const verificationPending = new Promise(resolve => { finish = resolve; });
+    const client = {
+        discord, config: { reportLogs: guildId }, program: { settings: { origin: 'https://ptd.example' }, checks: {
+            linkReport: async id => { calls.push(id); await verificationPending; }
+        } }
+    };
+    const embed = new discord.MessageEmbed().setFooter({ text: 'Report ID: 21' });
+    const buttons = new discord.MessageActionRow().addComponents(new discord.MessageButton()
+        .setCustomId('acceptReport').setLabel('Accept').setStyle('SUCCESS'));
+    const deliver = require('../src/program/report-delivery');
+    const channel = { send: async value => { messages.push(value); return value; } };
+    client.channels = { cache: new Map([[guildId, channel]]) };
+    const legacy = await deliver({ discord }, channel, embed, buttons);
+    assert.equal(legacy.components[0].components.length, 1);
+    const interaction = { message: { embeds: [embed] }, update: async value => value };
+    assert.equal((await require('../src/components/reportConfirm')(client, null, interaction)).ephemeral, true);
+    const websiteEmbed = new discord.MessageEmbed().setFooter({ text: 'Report ID: 22' });
+    await require('../src/dashboard/backend').post(client, websiteEmbed, buttons, 'report');
+    for (const [index, id] of [21, 22].entries()) {
+        const uploaded = messages[index + 1];
+        assert.equal(uploaded.components[0].components[0].customId, 'acceptReport');
+        assert.ok(uploaded.components[1].components[0].url.endsWith('/program/report-review/' + id + '#check-customer'));
+        assert.ok(uploaded.components[1].components[1].url.endsWith('/program/report-review/' + id + '?affiliations=1#affiliations'));
+    }
+    assert.deepEqual(calls, [21, 22]);
+    finish();
+});
+
+test('customer command responses are ephemeral', async () => {
+    const command = require('../src/commands/slash/customer');
+    const deferred = [];
+    const replies = [];
+    const interaction = {
+        user: { id: botId },
+        options: { getString: () => null, getInteger: name => name === 'case' ? 21 : null, getSubcommand: () => 'affiliations' },
+        deferReply: async value => { deferred.push(value); },
+        editReply: async value => { replies.push(value); }
+    };
+    await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' },
+        checks: { reportAffiliations: async () => ({ rows: [], page: 1, more: false }) } } }, null, interaction);
+    assert.deepEqual(deferred, [{ ephemeral: true }]);
+    assert.match(replies[0].embeds[0].description, /purchase history is unknown/);
+    assert.deepEqual(replies[0].allowedMentions.parse, []);
+    interaction.options.getSubcommand = () => 'check';
+    interaction.options.getString = name => ({ organization: 'example-studio', product: 'example-editor', source: 'store' })[name] ?? null;
+    interaction.options.getBoolean = () => true;
+    await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' }, checks: {
+        reportCheck: async (...args) => {
+            assert.deepEqual(args, [21, botId, 'example-studio', 'example-editor', 'store', true]);
+            return { name: 'Example Studio', tier: 'affiliate', product: 'example-editor', source: 'store',
+                status: 'awaiting_consent', path: '/program/report-requests/21' };
+        }
+    } } }, null, interaction);
+    assert.deepEqual(deferred[1], { ephemeral: true });
+    assert.match(replies[1].embeds[0].fields[0].value, /\/program\/report-requests\/21/);
 });
 
 test('Discord adapter only fetches the bot and one authorized member and treats missing evidence as inconclusive', async () => {

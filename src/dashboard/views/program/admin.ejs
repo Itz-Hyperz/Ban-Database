@@ -34,11 +34,10 @@
     </p>
 </section>
 <section class="program-section">
-    <h2>Register an approved organization</h2>
+    <h2>Register an approved affiliate</h2>
     <form method="post" class="program-form">
         <%- include('_csrf') %>
         <label>Stable slug <input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="48" required></label>
-        <label>Tier <select name="tier"><% for (const tier of tiers) { %><option><%= tier %></option><% } %></select></label>
         <%- include('_profile', { organization: {} }) %>
         <button>Register and queue onboarding</button>
     </form>

@@ -1,5 +1,6 @@
 const { MessageEmbed, Permissions, Util } = require('discord.js');
-const { ProgramError, tiers, statuses, requireValue } = require('./validation');
+const { ProgramError, tiers, statuses, sources, requireValue } = require('./validation');
+const { sourceNames, explanations } = require('./report-verification');
 
 const option = (name, description, type = 'STRING', required = false, extra = {}) =>
     ({ name, description, type, required, ...extra });
@@ -104,7 +105,7 @@ function tierCommand(tier) {
         info: {
             name: tier, description: 'Manage approved PTD ' + tier + ' organizations', dmPermission: false,
             options: [
-                sub('add', 'Register an externally approved organization', [slug(false), ...profile(true)]),
+                ...(tier === 'affiliate' ? [sub('add', 'Register an externally approved affiliate', [slug(false), ...profile(true)])] : []),
                 sub('list', 'Search and filter organizations', [
                     option('search', 'Search by display name or slug', 'STRING', false, { maxLength: 100 }),
                     select('status', 'Filter by lifecycle', statuses),
@@ -123,6 +124,7 @@ function tierCommand(tier) {
             return handle(client, interaction, async (orgs, actor, options, id) => {
                 const action = options.getSubcommand();
                 if (action === 'add') {
+                    requireValue(tier === 'affiliate', 'Register with /affiliate add, then use /organization type to promote.');
                     await orgs.register(actor, { ...readProfile(options), slug: id, tier });
                     return 'Registered **' + id + '** as pending setup. Onboarding has been queued. Use `/organization status` to activate it.';
                 }
@@ -219,4 +221,71 @@ const organizationCommand = {
     }
 };
 
-module.exports = { tierCommand, organizationCommand };
+function customerSummary(row) {
+    const indicator = row.source ? sourceNames[row.source] : 'No source available';
+    const times = row.verifiedAt
+        ? '\nChecked <t:' + Math.floor(row.verifiedAt / 1000) + ':f> · Fresh until <t:' + Math.floor(row.freshUntil / 1000) + ':f>'
+        : row.requestedAt ? '\nRequested <t:' + Math.floor(row.requestedAt / 1000) + ':f>' : '';
+    return '**' + safe(row.name) + '** (' + row.tier + ') · `' + row.product + '`\n**' + row.status.replaceAll('_', ' ') + '** · ' +
+        indicator + '. ' + explanations[row.status] + times;
+}
+
+const caseOption = option('case', 'ID of the open report', 'INTEGER', true, { minValue: 1, maxValue: 2147483647 });
+const customerCommand = {
+    program: true,
+    info: {
+        name: 'customer', description: 'Privately review customer verification for a PTD report', dmPermission: false,
+        options: [
+            sub('check', 'Check or request verification for a reported user', [
+                caseOption,
+                option('organization', 'Active affiliate or partner slug', 'STRING', true, { autocomplete: true, maxLength: 48 }),
+                product, select('source', 'Specific evidence source to check', sources),
+                option('notify', 'Send the reported user a private authorization link if needed', 'BOOLEAN')
+            ]),
+            sub('affiliations', 'List relevant authorized customer relationships for a report', [
+                caseOption, option('page', 'Page number', 'INTEGER', false, { minValue: 1, maxValue: 9999 })
+            ])
+        ]
+    },
+    async autocomplete(client, interaction) {
+        try {
+            const id = interaction.options.getInteger('case');
+            if (!client.program || !id) return interaction.respond([]);
+            const rows = await client.program.checks.reportOrganizations(id, interaction.user.id, interaction.options.getFocused());
+            return await interaction.respond(rows.map(row => ({
+                name: clipped(row.name + ' (' + row.slug + ')', 100), value: row.slug
+            })));
+        } catch {
+            return interaction.respond([]).catch(() => {});
+        }
+    },
+    run(client, con, interaction) {
+        return handle(client, interaction, async (orgs, actor, options) => {
+            const id = options.getInteger('case', true);
+            const { checks, settings } = client.program;
+            const embed = new MessageEmbed().setColor(client.config.themeColor).setTitle('Customer verification for report #' + id)
+                .setURL(settings.origin + '/program/report-review/' + id);
+            if (options.getSubcommand() === 'affiliations') {
+                const { rows, page, more } = await checks.reportAffiliations(id, actor, options.getInteger('page') ?? undefined);
+                embed.setDescription(rows.map(customerSummary).join('\n\n') ||
+                    'PTD has no relevant authorized relationships for this report. The customer’s purchase history is unknown.');
+                embed.setFooter({ text: 'Page ' + page + (more ? ' · Next page ' + (page + 1) : '') });
+            } else {
+                const row = await checks.reportCheck(id, actor, options.getString('organization', true),
+                    options.getString('product') ?? undefined, options.getString('source') ?? undefined, options.getBoolean('notify'));
+                embed.setDescription(customerSummary(row));
+                if (row.path) {
+                    const delivery = {
+                        sent: 'A private Discord invitation was sent.',
+                        failed: 'Discord delivery failed. Share the authorization link privately.',
+                        already_requested: 'An invitation was already requested. Share the authorization link privately if needed.'
+                    }[row.delivery] || 'Share the authorization link privately with the reported user.';
+                    embed.addFields({ name: 'Customer authorization', value: delivery + '\n<' + settings.origin + row.path + '>' });
+                }
+            }
+            return { embeds: [embed] };
+        });
+    }
+};
+
+module.exports = { tierCommand, organizationCommand, customerCommand };

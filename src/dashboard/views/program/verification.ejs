@@ -1,31 +1,62 @@
-<%- include('_top', { title: 'Verification for appeal #' + appeal.id }) %>
-<p><a href="<%= audience === 'staff' ? '/program/review' : '/appeals/' + appeal.id %>"><%= audience === 'staff' ? 'Find an appeal' : 'Back to my appeal' %></a></p>
-<p class="program-intro">Ownership evidence supports a human appeal review. A missing role, unconfirmed result, or provider failure carries no automatic consequence.</p>
-<% if (appeal.open) { %>
-    <section class="program-section">
-        <h2>Request customer verification</h2>
-        <form method="post" class="program-inline">
+<%- include('_top', { title: 'Verification for ' + appeal.kind + ' #' + appeal.id }) %>
+<% const report = appeal.kind === 'report'; const reviewingReport = report && audience === 'staff'; %>
+<% if (audience === 'staff') { %>
+    <p><a href="<%= report ? '/program/report-review' : '/program/review' %>">Find a<%= report ? ' report' : 'n appeal' %></a></p>
+<% } else if (!report) { %>
+    <p><a href="/appeals/<%= appeal.id %>">Back to my appeal</a></p>
+<% } %>
+<p class="program-intro">Ownership evidence supports human review. A Discord role is a membership signal. A store entitlement result comes from the store integration. A missing role, unconfirmed result, or provider failure carries no automatic consequence.</p>
+<% if (reviewingReport) { %>
+    <p><a href="<%= path %>?affiliations=1#affiliations">Authorized customer affiliations</a></p>
+<% } %>
+<% if (affiliations) { %>
+    <section class="program-section" id="affiliations">
+        <h2>Authorized customer affiliations</h2>
+        <% if (!affiliations.rows.length) { %><p>PTD has no relevant authorized customer relationships on this page. The customer’s purchase history is unknown.</p><% } %>
+        <% for (const row of affiliations.rows) { %>
+            <article class="program-card program-request"><%- include('_verification-result', { row }) %></article>
+        <% } %>
+        <p>Page <%= affiliations.page %>
+            <% if (affiliations.page > 1) { %><a href="<%= path %>?affiliations=1&amp;affiliationPage=<%= affiliations.page - 1 %>#affiliations">Previous affiliations</a><% } %>
+            <% if (affiliations.more && affiliations.page < 9999) { %><a href="<%= path %>?affiliations=1&amp;affiliationPage=<%= affiliations.page + 1 %>#affiliations">Next affiliations</a><% } %>
+        </p>
+    </section>
+<% } %>
+<% if (appeal.open && (!report || reviewingReport)) { %>
+    <section class="program-section" id="check-customer">
+        <h2><%= reviewingReport ? 'Check customer status' : 'Request customer verification' %></h2>
+        <form method="post" action="<%= path %>" class="program-inline">
             <%- include('_csrf') %>
             <label>Organization slug <input name="slug" maxlength="48" required></label>
             <label>Product slug <input name="product" maxlength="48" value="general" required></label>
             <label>Source <select name="source">
-                <% for (const source of sources) { %><option value="<%= source %>"><%= { discord: 'Discord role', store: 'Store', manual: 'Representative' }[source] %></option><% } %>
+                <% if (reviewingReport) { %><option value="">Use existing or configured source</option><% } %>
+                <% for (const source of sources) { %><option value="<%= source %>"><%= sourceNames[source] %></option><% } %>
             </select></label>
-            <button name="action" value="create">Create request</button>
+            <% if (reviewingReport) { %>
+                <label class="program-check"><input type="checkbox" name="notify" value="yes"> Send a private authorization link if needed</label>
+            <% } %>
+            <button name="action" value="<%= reviewingReport ? 'check-scope' : 'create' %>"><%= reviewingReport ? 'Check customer status' : 'Create request' %></button>
         </form>
+    </section>
+<% } %>
+<% if (checkResult) { %>
+    <section class="program-section" aria-label="Customer check result">
+        <h2>Customer check result</h2>
+        <%- include('_verification-result', { row: checkResult }) %>
+        <% if (checkResult.path) { %>
+            <% if (checkResult.delivery === 'sent') { %><p>A private Discord invitation was sent.</p><% } %>
+            <% if (checkResult.delivery === 'failed') { %><p>Discord delivery failed. Share the authorization link privately.</p><% } %>
+            <p><a href="<%= checkResult.path %>">Private link for the reported user</a></p>
+        <% } %>
     </section>
 <% } %>
 <section class="program-section">
     <h2>Case requests</h2>
     <% if (!rows.length) { %><p>No verification requests on this page.</p><% } %>
     <% for (const row of rows) { %>
-        <article class="program-card program-request">
-            <h3><%= row.name %> · <%= row.product %></h3>
-            <p><%= row.source %> · <strong><%= row.status.replaceAll('_', ' ') %></strong></p>
-            <p>Requested <%= new Date(row.requestedAt).toISOString() %>
-                <% if (row.verifiedAt) { %> · Checked <%= new Date(row.verifiedAt).toISOString() %><% } %>
-                <% if (row.freshUntil) { %> · Freshness deadline <%= new Date(row.freshUntil).toISOString() %><% } %>
-            </p>
+        <article class="program-card program-request" id="request-<%= row.id %>">
+            <%- include('_verification-result', { row }) %>
             <% if (audience === 'customer' && row.status !== 'withdrawn') { %>
                 <form method="post" class="program-inline">
                     <%- include('_csrf') %>
@@ -33,7 +64,7 @@
                     <% if (appeal.open && row.status === 'awaiting_consent') { %>
                         <p><%= row.source === 'discord' ?
                             'Allow PTD to check your Discord membership and mapped roles in this organization’s approved server for this product.' :
-                            'Allow the named organization to submit an ownership result for this appeal and product using a code you choose to share.' %></p>
+                            'Allow the named organization to submit an ownership result for this case and product using a code you choose to share.' %></p>
                         <button name="action" value="consent">Authorize verification</button>
                     <% } %>
                     <% if (appeal.open && row.status === 'authorized' && row.source !== 'discord') { %>

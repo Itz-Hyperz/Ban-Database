@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 module.exports = async function(client, con, interaction) {
     try {
-        if (['affiliate', 'partner', 'organization'].includes(interaction.commandName)) {
+        if (['affiliate', 'partner', 'organization', 'customer'].includes(interaction.commandName)) {
             const command = require('../commands/slash/' + interaction.commandName);
             if (interaction.isAutocomplete()) return await command.autocomplete(client, interaction);
             if (interaction.isCommand()) return await command.run(client, con, interaction);

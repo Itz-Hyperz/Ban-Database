@@ -9,7 +9,7 @@ async function checkAuth(req, res, next) {
 async function post(client, embed, buttons, type) {
     if(type == 'report') {
         let channel = client.channels.cache.get(client.config.reportLogs)
-        await channel.send({ embeds: [embed], components: [buttons] }).catch(e => {});
+        await require('../program/report-delivery')(client, channel, embed, buttons).catch(e => {});
     } else {
         let channel = client.channels.cache.get(client.config.appealLogs)
         await channel.send({ embeds: [embed], components: [buttons] }).catch(e => {});

@@ -21,7 +21,7 @@ const ids = {
     owner: '200000000000000101', staff: '200000000000000102', rep: '200000000000000103',
     otherRep: '200000000000000104', customer: '200000000000000105', stranger: '200000000000000106',
     guild: '200000000000000107', role: '200000000000000108', bot: '200000000000000109',
-    role2: '200000000000000110', alerts: '200000000000000111'
+    role2: '200000000000000110', alerts: '200000000000000111', reported: '200000000000000112'
 };
 const config = {
     ...require('../config'), botOwners: [ids.owner],
@@ -39,7 +39,7 @@ const profile = {
     description: 'Game tools & <testing>', listed: true
 };
 const other = {
-    ...profile, slug: 'other-studio', tier: 'partner', name: 'Other Studio', guild: '', representatives: ids.otherRep,
+    ...profile, slug: 'other-studio', name: 'Other Studio', guild: '', representatives: ids.otherRep,
     website: 'https://other.example', logo: ''
 };
 const approvedContext = { guildId: ids.guild, manageGuild: true };
@@ -103,6 +103,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             '(slug, name, tier, website, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
         ['early-draft', 'Early draft organization', 'partner', 'https://example.test', 'Fixture', 1, 1]);
         await draftQuery('INSERT INTO ptd_representatives VALUES (?, ?)', [parent.insertId, ids.rep]);
+        const oldVerification = 'e56c8e96-5bd4-4d32-a4ce-09e4f278399b';
+        await draftQuery('INSERT INTO ptd_verifications (id, appeal_id, organization_id, product, source, state, access_version, ' +
+            'discord_version, manual_version, created_at, delete_after) VALUES (?, 1, ?, ?, ?, ?, 1, 1, 1, 1, 2)',
+        [oldVerification, parent.insertId, 'general', 'manual', 'awaiting_consent']);
         await assert.rejects(migrate(draftQuery), /Draft tables detected/);
         await draftQuery('ALTER TABLE ptd_discord_roles ADD COLUMN fixture_only INT');
         await assert.rejects(migrate(draftQuery, { renameDraft: true }), /Draft table does not match/);
@@ -111,6 +115,8 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await migrate(draftQuery, { renameDraft: true });
         const remaining = await draftQuery('SELECT o.slug, r.user_id FROM organizations o JOIN representatives r ON r.organization_id = o.id');
         assert.deepEqual(remaining.map(row => ({ ...row })), [{ slug: 'early-draft', user_id: ids.rep }]);
+        const [preserved] = await draftQuery('SELECT appeal_id, report_id, state FROM verifications WHERE id = ?', [oldVerification]);
+        assert.deepEqual({ ...preserved }, { appeal_id: 1, report_id: null, state: 'awaiting_consent' });
         assert.equal((await draftQuery('SHOW TABLES LIKE ?', ['ptd\\_%'])).length, 0);
         await assert.rejects(draftQuery('INSERT INTO representatives VALUES (?, ?)', [parent.insertId + 1, ids.rep]),
             { code: 'ER_NO_REFERENCED_ROW_2' });
@@ -127,6 +133,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     });
 
     const deliveries = [];
+    const discordLookups = [];
     let dmBlocked = true;
     let time = Date.now();
     let verifyResult = 'verified';
@@ -139,8 +146,9 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         },
         verify: async (guild, roles, user) => {
             assert.equal(guild, ids.guild);
-            assert.equal(user, ids.customer);
+            assert.ok([ids.customer, ids.reported].includes(user));
             assert.ok(roles.includes(ids.role));
+            discordLookups.push(user);
             await beforeDiscordResult();
             return verifyResult;
         },
@@ -187,7 +195,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await assert.rejects(orgs.register(ids.staff, profile), { code: 'forbidden' });
         await assert.rejects(orgs.list(ids.rep), { code: 'forbidden' });
         assert.equal(await orgs.register(owner, profile), profile.slug);
+        await assert.rejects(orgs.register(owner, { ...other, tier: 'partner' }), { code: 'invalid_input' });
         assert.equal(await orgs.register(owner, other), other.slug);
+        assert.equal((await orgs.inspect(owner, other.slug, true)).tier, 'affiliate');
+        await assert.rejects(orgs.tier(ids.staff, other.slug, 'partner'), { code: 'forbidden' });
         await assert.rejects(orgs.register(owner, profile), { code: 'duplicate_organization' });
         await assert.rejects(orgs.register(owner, { ...profile, slug: 'duplicate-guild', name: 'Another Studio' }), { code: 'duplicate_organization' });
         await assert.rejects(orgs.edit(owner, profile.slug, { logo: 'https://unapproved.example/logo.png' }), { code: 'invalid_input' });
@@ -215,6 +226,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(await orgs.status(owner, profile.slug, 'active'), true);
         assert.equal(await orgs.status(owner, profile.slug, 'active'), false);
         await orgs.status(owner, other.slug, 'active');
+        await orgs.tier(owner, other.slug, 'partner');
         assert.equal(await orgs.edit(owner, profile.slug, { description: profile.description }), false);
         const [{ name, ...publicFields }] = (await orgs.publicList()).affiliates;
         assert.equal(name, profile.name);
@@ -331,6 +343,85 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             /ptd_store_[A-Za-z0-9_-]{43}/);
     });
 
+    await t.test('report verification binds authorization to the reported user, report, organization, and product', async () => {
+        const addReport = () => db.query('INSERT INTO reports (status, userid, reportedby, reason) VALUES (0, ?, ?, ?)',
+            [ids.reported, ids.customer, 'Synthetic report']);
+        const id = (await addReport()).insertId;
+        const unrelated = (await addReport()).insertId;
+        const unsubmitted = (await addReport()).insertId;
+        const scope = { kind: 'report', id };
+        await checks.linkReport(id);
+        await checks.linkReport(unrelated);
+        assert.equal((await checks.reportOrganizations(id, ids.staff, 'example'))[0].slug, profile.slug);
+        await assert.rejects(checks.reportOrganizations(id, ids.owner, ''), { code: 'forbidden' });
+        await assert.rejects(checks.reportAffiliations(unsubmitted, ids.staff), { code: 'not_found' });
+        await assert.rejects(checks.reportAffiliations(id, ids.rep), { code: 'forbidden' });
+        assert.deepEqual((await checks.reportAffiliations(id, ids.staff)).rows, []);
+
+        const beforeConsent = discordLookups.length;
+        const offered = await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true);
+        assert.equal(offered.status, 'awaiting_consent');
+        assert.equal(offered.delivery, 'sent');
+        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general', 'discord', true)).delivery, 'already_requested');
+        assert.equal(deliveries.filter(row => row.audience === 'customer' && row.recipient === ids.reported).length, 1);
+        assert.equal(discordLookups.length, beforeConsent);
+        await assert.rejects(checks.create(scope, ids.reported, 'customer', profile.slug, 'general', 'discord'), { code: 'forbidden' });
+        await assert.rejects(checks.customerAction(scope, ids.stranger, offered.id, 'consent'), { code: 'not_found' });
+        await assert.rejects(checks.customerAction({ kind: 'report', id: unrelated }, ids.reported, offered.id, 'consent'), { code: 'not_found' });
+        await checks.customerAction(scope, ids.reported, offered.id, 'consent');
+        verifyResult = 'unavailable';
+        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general')).status, 'unavailable');
+        verifyResult = 'verified';
+        assert.equal((await checks.reportCheck(id, ids.staff, profile.slug, 'general')).status, 'verified');
+        assert.deepEqual(discordLookups.slice(beforeConsent), [ids.reported, ids.reported]);
+
+        const manual = await checks.reportCheck(id, ids.staff, other.slug, 'general', 'manual');
+        await checks.customerAction(scope, ids.reported, manual.id, 'consent');
+        const manualCode = await checks.customerAction(scope, ids.reported, manual.id, 'code');
+        assert.equal((await checks.attest(ids.otherRep, other.slug, manualCode.code, 'general', 'verified')).status, 'verified');
+        const storeKey = (await orgs.credential(ids.rep, profile.slug, 'rotate', true)).token;
+        const store = await checks.reportCheck(id, ids.staff, profile.slug, 'example-editor', 'store');
+        await checks.customerAction(scope, ids.reported, store.id, 'consent');
+        const storeCode = await checks.customerAction(scope, ids.reported, store.id, 'code');
+        assert.equal((await storeResult(storeKey, { code: storeCode.code, product: 'example-editor', status: 'verified' })).status, 200);
+
+        const beforeListing = discordLookups.length;
+        const listed = (await checks.reportAffiliations(id, ids.staff)).rows;
+        assert.equal(listed.length, 3);
+        assert.deepEqual(new Set(listed.map(row => row.source)), new Set(['discord', 'manual', 'store']));
+        assert.deepEqual(new Set(listed.map(row => row.tier)), new Set(['affiliate', 'partner']));
+        assert.ok(listed.every(row => row.status === 'verified' && row.verifiedAt && row.freshUntil));
+        assert.equal(discordLookups.length, beforeListing);
+        assert.deepEqual((await checks.reportAffiliations(unrelated, ids.staff)).rows, []);
+
+        const staff = await signedSession(ids.staff);
+        const subject = await signedSession(ids.reported);
+        const stranger = await signedSession(ids.stranger);
+        const reviewResponse = await request('/program/report-review/' + id + '?affiliations=1', { headers: { Cookie: staff.cookie } });
+        assert.equal(reviewResponse.status, 200);
+        assert.match(await reviewResponse.text(), /Store entitlement.*verified/);
+        assert.equal((await request('/program/report-requests/' + id, { headers: { Cookie: subject.cookie } })).status, 200);
+        assert.equal((await request('/program/report-requests/' + id, { headers: { Cookie: stranger.cookie } })).status, 404);
+        assert.equal((await request('/program/report-review/' + id, { headers: { Cookie: subject.cookie } })).status, 403);
+        await checks.customerAction(scope, ids.reported, manual.id, 'withdraw');
+        assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.every(row => row.organization !== other.slug));
+        time += DAY + 1;
+        assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.every(row => row.status === 'expired'));
+        await checks.invalidate(scope, ids.staff, offered.id, true);
+        assert.ok((await checks.reportAffiliations(id, ids.staff)).rows.some(row => row.status === 'revoked'));
+
+        const [legacy] = await db.query('SELECT status, reason FROM reports WHERE reportid = ?', [id]);
+        assert.deepEqual({ ...legacy }, { status: 0, reason: 'Synthetic report' });
+        const [auditRow] = await db.query('SELECT actor_id, action, product, outcome FROM report_verification_audit ' +
+            'WHERE report_id = ? AND outcome = ?', [id, 'verified']);
+        assert.deepEqual({ ...auditRow }, { actor_id: ids.staff, action: 'customer_check', product: 'general', outcome: 'verified' });
+        await db.query('UPDATE reports SET userid = ? WHERE reportid = ?', [ids.stranger, id]);
+        await assert.rejects(checks.reportAffiliations(id, ids.staff), { code: 'not_found' });
+        await db.query('UPDATE reports SET userid = ?, status = 2 WHERE reportid = ?', [ids.reported, id]);
+        await assert.rejects(checks.reportCheck(id, ids.staff, profile.slug), { code: 'report_closed' });
+        await checks.customerAction(scope, ids.reported, store.id, 'withdraw');
+    });
+
     await t.test('store isolation, idempotency, credential revocation, manual fallback, lifecycle and retention', async () => {
         const rotate = await orgs.credential(ids.rep, profile.slug, 'rotate', true);
         const key = rotate.token;
@@ -348,7 +439,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(first.status, 200);
         const stored = await first.json();
         assert.equal(stored.status, 'verified');
-        const retries = await Promise.all([storeResult(key, body), storeResult(key, body)]);
+        const retries = await Promise.all(Array.from({ length: 8 }, () => storeResult(key, body)));
         for (const response of retries) assert.deepEqual(await response.json(), stored);
         assert.equal((await storeResult(key, { ...body, status: 'not_confirmed' })).status, 409);
         const [logs] = await db.query('SELECT COUNT(*) AS count FROM verification_audit WHERE verification_id = ? AND actor = ?', [id, 'store']);
@@ -395,9 +486,12 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         const replacement = (await orgs.credential(ids.rep, profile.slug, 'issue')).token;
         assert.equal((await storeResult(replacement, { code: outstandingStore.code, product: 'revocation-check', status: 'verified' })).status, 404);
         const orgId = (await orgs.inspect(owner, profile.slug, true)).id;
-        await db.query('UPDATE program_limits SET hits = 120 WHERE bucket = ? AND window_start = ?',
-            ['store:' + orgId, Math.floor(time / HOUR) * HOUR]);
-        assert.equal((await get('/api/v1/store/health', replacement)).status, 429);
+        const window = Math.floor(time / HOUR) * HOUR;
+        await db.query('INSERT INTO program_limits (bucket, window_start, hits) VALUES (?, ?, 118) ' +
+            'ON DUPLICATE KEY UPDATE hits = 118',
+        ['store:' + orgId, window]);
+        const capped = await Promise.all(Array.from({ length: 5 }, () => get('/api/v1/store/health', replacement)));
+        assert.deepEqual(capped.map(response => response.status).sort(), [200, 200, 429, 429, 429]);
         await orgs.status(owner, profile.slug, 'removed', true, 'fixture');
         assert.equal((await orgs.publicList()).affiliates.length, 0);
         await assert.rejects(orgs.status(owner, profile.slug, 'active'), { code: 'organization_removed' });
@@ -407,6 +501,7 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         await checks.prune();
         assert.equal((await db.query('SELECT COUNT(*) AS count FROM verifications'))[0].count, 0);
         assert.equal((await db.query('SELECT COUNT(*) AS count FROM verification_audit'))[0].count, 0);
+        assert.equal((await db.query('SELECT COUNT(*) AS count FROM report_verification_audit'))[0].count, 0);
         assert.equal((await db.query('SELECT COUNT(*) AS count FROM appeals WHERE status = 0'))[0].count, 1);
         time += 90 * DAY;
         assert.equal((await get('/api/v1/store/health', foreign)).status, 401);
