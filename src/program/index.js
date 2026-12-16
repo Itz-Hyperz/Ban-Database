@@ -29,7 +29,7 @@ function readSettings(config, env = process.env) {
         throw new Error('PTD_PROGRAM_TRUSTED_PROXY_IPS must contain only individual IPv4 or IPv6 addresses.');
     }
     return {
-        origin, logoOrigins, retentionDays,
+        origin, logoOrigins, retentionDays, themeColor: config.themeColor,
         trustedProxies: ['loopback', ...new Set(proxyIps)],
         documentation: env.PTD_PROGRAM_DOCS_URL ? httpsUrl(env.PTD_PROGRAM_DOCS_URL) : origin + '/program/guide',
         support: env.PTD_PROGRAM_SUPPORT_URL ? httpsUrl(env.PTD_PROGRAM_SUPPORT_URL) : null,
@@ -59,7 +59,7 @@ function configure(client, app, db, settings) {
     const orgs = organizations(db, discord, settings, owners);
     const checks = verification(db, orgs, discord, settings);
     const outbox = notifications(db, orgs, discord, settings, owners, () => client.user.id);
-    const program = { settings, orgs, checks, outbox };
+    const program = { settings, orgs, checks, outbox, discord };
     program.pages = website(client.config, program);
     app.use(programHttp(program));
     client.program = program;

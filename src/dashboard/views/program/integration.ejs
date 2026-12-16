@@ -3,7 +3,7 @@
 <p><a href="<%= documentation %>" rel="noopener noreferrer">Integration documentation</a></p>
 <%- include('_integration-status') %>
 <% if (organization.guild_id) { %>
-    <p>In the approved server, use <code>/organization setup-discord</code> and <code>/organization test-verification</code>.</p>
+    <p>Open <code>/organization setup</code> in the approved server to manage roles and check the connection.</p>
 <% } %>
 <% if (organization.status === 'active') { %>
     <section class="program-section">

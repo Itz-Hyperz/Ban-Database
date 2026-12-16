@@ -110,10 +110,16 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         });
     }
 
-    async function edit(actor, slug, input, expectedTier) {
+    function requireCurrent(org, expected) {
+        requireValue(!expected || ['updated_at', 'tier', 'status', 'discord_version', 'access_version'].every(key => org[key] === expected[key]),
+            'This organization changed. Reopen its details and try again.', 409, 'organization_changed');
+    }
+
+    async function edit(actor, slug, input, expectedTier, expected) {
         admin(actor);
         return unique(async query => {
             const org = await bySlug(query, slug, true);
+            requireCurrent(org, expected);
             requireValue(!expectedTier || expectedTier === org.tier, 'This organization has a different tier.', 409, 'tier_changed');
             requireValue(org.status !== 'removed', 'This organization has been removed.', 409, 'organization_removed');
             const { name, website, description, logo, listed } = profile(input, org);
@@ -144,12 +150,13 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         });
     }
 
-    async function status(actor, slug, next, confirm, reason = '', expectedTier) {
+    async function status(actor, slug, next, confirm, reason = '', expectedTier, expected) {
         admin(actor);
         choice(next, ['active', 'suspended', 'removed'], 'status');
         reason = label(reason, 200, 'reason', true);
         return db.transaction(async query => {
             const org = await bySlug(query, slug, true);
+            requireCurrent(org, expected);
             requireValue(!expectedTier || expectedTier === org.tier, 'This organization has a different tier.', 409, 'tier_changed');
             if (org.status === next) return false;
             requireValue(org.status !== 'removed', 'A removed organization cannot be reactivated.', 409, 'organization_removed');
@@ -173,12 +180,13 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         });
     }
 
-    async function tier(actor, slug, next, reason = '') {
+    async function tier(actor, slug, next, reason = '', expected) {
         admin(actor);
         choice(next, tiers, 'tier');
         reason = label(reason, 170, 'reason', true);
         return db.transaction(async query => {
             const org = await bySlug(query, slug, true);
+            requireCurrent(org, expected);
             requireValue(org.status !== 'removed', 'This organization has been removed.', 409, 'organization_removed');
             if (org.tier === next) return false;
             await query('UPDATE organizations SET tier = ?, updated_at = ? WHERE id = ?', [next, now(), org.id]);
@@ -256,7 +264,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             const details = await integrations(query, org.id);
             if (!adminOnly) {
                 return { slug: org.slug, name: org.name, tier: org.tier, status: org.status, guild_id: org.guild_id,
-                    manual_enabled: org.manual_enabled, ...details };
+                    manual_enabled: org.manual_enabled, discord_version: org.discord_version, ...details };
             }
             const representatives = await query('SELECT user_id FROM representatives WHERE organization_id = ? ORDER BY user_id', [org.id]);
             const changes = await query('SELECT action, actor_id, detail, created_at FROM org_audit ' +
@@ -277,7 +285,38 @@ function organizations(db, discord, settings, owners, now = Date.now) {
             'Run this command in the approved server with Manage Server permission.', 403, 'wrong_guild');
     }
 
-    async function roles(actor, slug, context, product, roleIds, confirm) {
+    async function setupChoices(actor, guildId, page = 1) {
+        requireValue(isDiscordId(actor), 'Sign in with a representative Discord account.', 401, 'login_required');
+        if (guildId) {
+            const rows = await db.query('SELECT o.slug, o.name, o.tier, o.status FROM organizations o ' +
+                'WHERE o.guild_id = ? AND o.status <> ? AND (? OR EXISTS (SELECT 1 FROM representatives r ' +
+                'WHERE r.organization_id = o.id AND r.user_id = ?))', [guildId, 'removed', isAdmin(actor), actor]);
+            if (rows.length) return { rows, page: 1, more: false, inApprovedServer: true };
+        }
+        const rows = await db.query('SELECT o.slug, o.name, o.tier, o.status FROM organizations o JOIN representatives r ON r.organization_id = o.id ' +
+            'WHERE r.user_id = ? AND o.status <> ? ORDER BY o.name, o.slug LIMIT ? OFFSET ?',
+        [actor, 'removed', pageSize + 1, (pageNumber(page) - 1) * pageSize]);
+        return { rows: rows.slice(0, pageSize), page, more: rows.length > pageSize };
+    }
+
+    async function setupRoles(actor, slug, context) {
+        const org = await bySlug(db.query, slug);
+        await guildSetup(db.query, org, actor, context);
+        return discord.roleOptions(org.guild_id);
+    }
+
+    async function adminCounts(actor) {
+        admin(actor);
+        const rows = await db.query('SELECT tier, status, COUNT(*) AS total FROM organizations WHERE status <> ? GROUP BY tier, status', ['removed']);
+        const counts = { affiliate: 0, partner: 0, pending: 0 };
+        for (const row of rows) {
+            counts[row.tier] += row.total;
+            if (row.status === 'pending') counts.pending += row.total;
+        }
+        return counts;
+    }
+
+    async function roles(actor, slug, context, product, roleIds, confirm, expectedDiscordVersion) {
         product = identifier(product || 'general', 'product slug');
         const ids = roleIds === '' ? [] : idList(roleIds, 10);
         // Discord network checks run outside SQL transactions. Recheck authorization on commit.
@@ -290,6 +329,8 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         return db.transaction(async query => {
             const org = await bySlug(query, slug, true);
             await guildSetup(query, org, actor, context);
+            requireValue(expectedDiscordVersion === undefined || org.discord_version === expectedDiscordVersion,
+                'The role mappings changed. Reopen setup and try again.', 409, 'organization_changed');
             const current = (await query('SELECT role_id FROM discord_roles WHERE organization_id = ? AND product = ? ORDER BY role_id',
                 [org.id, product])).map(row => row.role_id);
             if (ids.join(',') === current.join(',')) return false;
@@ -311,7 +352,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
         await guildSetup(db.query, org, actor, context);
         const scope = product === undefined ? null : identifier(product, 'product slug');
         const roles = await db.query('SELECT product, role_id FROM discord_roles WHERE organization_id = ? ORDER BY product, role_id', [org.id]);
-        if (!roles.length) return { ok: false, message: 'No Discord customer roles are mapped for this organization. Run `/organization setup-discord` first.' };
+        if (!roles.length) return { ok: false, message: 'No Discord customer roles are mapped for this organization. Choose a customer role in setup.' };
 
         const selected = scope ? roles.filter(row => row.product === scope) : roles;
         const scopes = mappings => [...new Set(mappings.map(row => row.product))].map(value => '`' + value + '`').join(', ');
@@ -374,7 +415,7 @@ function organizations(db, discord, settings, owners, now = Date.now) {
     }
 
     return { isAdmin, staff, admin, bySlug, representative, register, edit, status, tier, resend, list, inspect,
-        roles, testDiscord, credential, manualPolicy, publicList };
+        roles, testDiscord, setupChoices, setupRoles, adminCounts, credential, manualPolicy, publicList };
 }
 
 module.exports = organizations;

@@ -21,7 +21,7 @@ proxy_set_header X-Forwarded-For $remote_addr;
 proxy_set_header X-Forwarded-Host $host;
 ```
 
-On startup, look for `[PTD Program] Registered 4/4 global Discord commands.` The program registers `/affiliate`, `/partner`, `/organization`, and `/customer` through Discord’s API as soon as it starts. The bot still needs its Discord gateway connection to answer interactions. If registration succeeds and the commands are missing in a server, check the app installation and channel command permissions. [Discord application command reference](https://docs.discord.com/developers/interactions/application-commands)
+On startup, look for `[PTD Program] Registered 2/2 global Discord commands.` The bot registers `/organization` and `/customer` before its gateway is ready. It then retires the older PTD `/affiliate` and `/partner` registrations and replaces the old subcommands. Cached legacy invocations open the corresponding private panel. The bot needs its Discord gateway connection to answer interactions. [Discord application command reference](https://docs.discord.com/developers/interactions/application-commands)
 
 For a fresh installation on PowerShell, apply the existing schema before running the program migration.
 
@@ -49,23 +49,16 @@ There is no automatic database rollback when the feature is disabled. To pause t
 
 ## Administrator quick start
 
-1. Collect the approved organization’s stable slug, display name, HTTPS website URL, short public description, and comma-separated representative Discord IDs. Add the approved guild ID only for a Discord integration. Choose whether to approve a public listing.
-2. Run `/affiliate add` with those values. Use `slug:example-studio`, `name:Example Studio`, `website:https://studio.example`, `description:Game development tools`, and `representatives:200000000000000103` as an example. Include `guild:200000000000000107` for Discord or `listed:true` for an approved directory listing. The dashboard’s **Register an approved affiliate** form at `/program/admin` follows the same process.
-3. Check `/affiliate view`, `/partner view`, or the organization’s page in `/program/admin` for onboarding delivery. If a DM is blocked, ask the representative to allow messages from PTD, then run `/organization resend-onboarding slug:example-studio` or choose **Resend onboarding**. A one-minute cooldown reduces duplicate sends. The guide URL and commands can also be shared through the organization’s approved private contact channel.
-4. For Discord, have a representative map and test the roles in the approved server. When ready, run `/organization status slug:example-studio status:active`. A store-only organization can go straight to activation so a representative can issue a store credential.
-5. For a hand-selected partner, a PTD owner runs `/organization type slug:example-studio tier:partner` or updates the existing affiliate’s tier in the dashboard. Verify the public placement at `/partners` and test the integration with a synthetic verification before making it available to customers.
+1. Open `/organization admin` and choose **Add affiliate**. Enter the externally approved organization’s name, HTTPS website, short public description, and representative Discord IDs. Enter a server ID for Discord role verification, or leave it blank for a store-only organization. PTD generates a stable slug for new registrations.
+2. Read the onboarding delivery status on the organization’s panel. Use **Refresh delivery** while a send is pending. If the recipient blocked DMs, ask them to enable DMs and choose **Resend onboarding** after the one-minute cooldown.
+3. Use **Browse organizations** to open an existing affiliate or partner. Choose **Edit details** to update its core profile and access. **Profile and audit details** opens the authenticated dashboard for listing approval, logo changes, and detailed audit and delivery history.
+4. Choose **Activate** after the representative has configured Discord roles. Activate a store-only organization so its representative can issue a credential. Use the same action menu to suspend, reactivate, promote, demote, or permanently remove an organization. Review and confirm the named organization and change before applying it.
 
 | Command | Use |
 | --- | --- |
-| `/affiliate add` | Register an externally approved organization as an affiliate. |
-| `/affiliate list`, `/partner list` | Filter by search, lifecycle, Discord/store configuration, and page. |
-| `/affiliate view`, `/partner view` | Inspect the profile, mappings, credential status, representatives, audit history, and onboarding delivery. |
-| `/affiliate edit`, `/partner edit` | Change profile, listing approval, representatives, or approved guild. Enter `none` to clear a guild or logo. Guild changes and representative removals require confirmation. Removing a representative also revokes the store credential and expires existing requests and evidence. |
-| `/affiliate remove`, `/partner remove` | Logically remove the organization with explicit confirmation. |
-| `/organization status` | Activate, suspend, or reactivate. Confirm suspension, which revokes verification access. |
-| `/organization type` | Promote or demote the existing organization. |
-| `/organization resend-onboarding` | Queue current representatives’ onboarding messages again. |
-| `/organization integrations`, `/organization setup-status` | Inspect Discord mappings, credential age, representative verification, and setup instructions. Administrators and designated representatives can use these commands. |
+| `/organization setup` | Represent an organization, choose customer roles, check the connection, and open the store portal. |
+| `/organization admin` | Register affiliates and manage organization profiles, access, tiers, and onboarding. |
+| `/customer check case:42` | Open the private report verification panel for case 42. |
 
 The dashboard has equivalent lifecycle, tier, listing, representative, resend, and inspection controls. Discord role changes happen in the approved Discord server so PTD can check the caller’s live server permissions. Discord notifications contain organization and setup information only. A worker claims each delivery once. When Discord’s response is ambiguous or a worker exits mid-delivery, the delivery is marked failed with an unknown outcome. After confirming with the recipient, use the resend action. The owner alert channel provides a separate delivery destination for owner alerts.
 
@@ -73,10 +66,9 @@ The dashboard has equivalent lifecycle, tier, listing, representative, resend, a
 
 ### Discord
 
-1. Install PTD in the preapproved guild using the `bot` and `applications.commands` scopes. The onboarding message contains a guild-specific install link with bot permissions set to zero for role verification. Existing bot moderation features can require their separately configured permissions. Role verification adds no privileged intent and needs no bot permission to assign roles.
-2. Sign in as a named representative with **Manage Server**. Run `/organization setup-discord slug:example-studio role:@Customer`. To map several roles for the same product, run `/organization customer-roles` with the `roles` option, using comma-separated role IDs from the guild. Any one mapped role can confirm that scope. Give each product its own lowercase slug. The default scope is `general`. PTD uses an exact product match.
-3. Run `/organization test-verification slug:example-studio` to test every saved mapping for that organization. Add `product:example-editor` to test only that scope. The response lists the scopes tested, or lists the saved scopes when the requested product is missing. This tests PTD’s access to the roles and its own server membership. The customer check uses Discord’s single-member operation. [Discord Guild API reference](https://docs.discord.com/developers/resources/guild#get-guild-member)
-4. To opt out of Discord checks, clear each mapped scope using `/organization customer-roles` with `clear:true confirm:true`. Role mapping changes expire older Discord evidence and requests so staff can request an updated check. The dashboard’s integration page separately enables or disables representative attestations and rotates or revokes store access.
+1. If the welcome message offers **Add PTD**, use it to install the bot in the approved server. The installation link requests the bot and application command scopes with zero bot permissions for role verification. Existing bot moderation features may have separate permissions.
+2. As a registered representative with **Manage Server**, run `/organization setup` in that server and select the community’s customer role. PTD saves the mapping after checking that it can read the role and access the server. Use **Change role** and **Check connection** when reopening setup.
+3. Use **Advanced roles** to add a lowercase product slug or select several roles for one scope. A matching role counts only for its mapped scope. Use **Clear roles** and confirm to remove a selected scope’s mappings. Mapping changes expire prior Discord evidence for that organization. [Discord Guild API reference](https://docs.discord.com/developers/resources/guild#get-guild-member)
 
 A missing role on a member or an absent member produces `not_confirmed`. A deleted mapping, inaccessible guild, or Discord failure produces `unavailable`. A Discord role supports an ownership review according to the organization’s role assignment process. Staff should assess what that process establishes for the particular product.
 
@@ -142,9 +134,9 @@ Add a provider backend adapter that accepts a verification code from an authenti
 
 ### Staff review of reports
 
-New Discord and website reports posted to the moderation channel include **Check customer role**, which opens the staff-only program page. Staff select one organization and can enter a product slug. They can also open an eligible report at `/program/report-review`. The report page shows requests and prior results, and offers store and representative verification methods when needed. [Discord message component reference](https://github.com/discord/discord-api-docs/blob/main/developers/components/reference.mdx)
+New Discord and website reports posted to the moderation channel include **Verify customer**, which opens an ephemeral panel for staff. Choose **Check organization** to select one organization and a mapped scope, or choose **View verified affiliations** to review relevant relationships already authorized on that report. The panel uses the report’s subject and the organization’s approved server. [Discord message component reference](https://docs.discord.com/developers/components/reference)
 
-- `/customer check case:42 organization:example-studio product:example-editor` runs a live Discord role check for the reported user in the selected organization’s approved server. Omit `product` to check the `general` mapping. A named product requires its own mapping. The check returns privately to staff and requires no action from the reported user. Staff can use the report page to request store or representative verification with the customer’s authorization.
+- `/customer check case:42` opens the same panel. A live Discord check needs no action from the reported user. Use **Report review** to request store or representative verification with the customer’s authorization, or to view older case requests and results.
 - The check requires membership in the existing PTD `staff` table and a matching open report. The service binds verification to the Discord subject when the report is posted. A changed subject or another report invalidates that access. Historical reports posted before the program was enabled have no verification link because the legacy report schema cannot distinguish a posted report from a Discord draft.
 
 Results show the organization, product, source, and check time. A matching role shows what Discord returned at that moment. An unmatched role or unavailable provider leaves purchase history unknown. The review page and ephemeral slash response keep results private. Each live lookup records the staff ID, report, organization, product, time, and minimal outcome in the report audit. Run another check to refresh a Discord role result.

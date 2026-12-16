@@ -67,7 +67,7 @@ test('program startup cannot block or take over an existing route', async t => {
 });
 
 test('program slash schemas serialize through Discord.js 13', () => {
-    for (const name of ['affiliate', 'partner', 'organization', 'customer']) {
+    for (const name of ['organization', 'customer']) {
         const command = require('../src/commands/slash/' + name);
         const transformed = command.info.options.map(option => ApplicationCommand.transformOption(option));
         for (const option of transformed) {
@@ -79,8 +79,8 @@ test('program slash schemas serialize through Discord.js 13', () => {
             }
         }
         assert.equal(command.info.dmPermission, false);
-        if (name === 'partner') assert.ok(!transformed.some(option => option.name === 'add'));
-        if (name === 'customer') assert.deepEqual(transformed.map(option => option.name), ['check']);
+        if (name === 'organization') assert.deepEqual(transformed.map(option => option.name), ['setup', 'admin']);
+        if (name === 'customer') assert.deepEqual(transformed.map(option => [option.name, ...option.options.map(input => input.name)]), [['check', 'case']]);
     }
 });
 
@@ -115,29 +115,43 @@ test('the store API requires HTTPS from a configured proxy', async t => {
     assert.equal(secure.status, 401);
 });
 
-test('the program registers its four global commands before gateway ready and reports individual failures', async () => {
+test('program registers two commands and retires only matching legacy global commands after successful registration', async () => {
     const posted = [];
     const errors = [];
     const summaries = [];
+    const retired = [];
+    let fail = true;
+    const commands = Object.assign(id => ({ delete: async () => retired.push(id) }), {
+        post: async ({ data }) => {
+            posted.push(data);
+            if (fail && data.name === 'customer') throw Object.assign(new Error('Private error details'), { httpStatus: 403, code: 50001 });
+        },
+        get: async () => [
+            { id: customerId, name: 'affiliate', type: 1, description: 'Manage approved PTD affiliate organizations' },
+            { id: guildId, name: 'partner', type: 1, description: 'Another command' },
+            { id: roleId, name: 'help', type: 1, description: 'Unrelated command' }
+        ]
+    });
     const client = { api: {
         applications(id) {
             if (id === '@me') return { get: async () => ({ id: botId }) };
             assert.equal(id, botId);
-            return { commands: { post: async ({ data }) => {
-                posted.push(data);
-                if (data.name === 'partner') throw Object.assign(new Error('Private error details'), { httpStatus: 403, code: 50001 });
-            } } };
+            return { commands };
         }
     } };
     const registered = await registerCommands(client, { error: value => errors.push(value), info: value => summaries.push(value) });
-    assert.deepEqual(posted.map(command => command.name), ['affiliate', 'partner', 'organization', 'customer']);
+    assert.deepEqual(posted.map(command => command.name), ['organization', 'customer']);
     assert.ok(posted.every(command => command.dm_permission === false));
-    assert.deepEqual(registered, ['/affiliate', '/organization', '/customer']);
-    assert.deepEqual(errors, ['[PTD Program] Could not register /partner. HTTP 403, code 50001']);
-    assert.deepEqual(summaries, ['[PTD Program] Registered 3/4 global Discord commands.']);
+    assert.deepEqual(registered, ['/organization']);
+    assert.deepEqual(retired, []);
+    assert.deepEqual(errors, ['[PTD Program] Could not register /customer. HTTP 403, code 50001']);
+    assert.deepEqual(summaries, ['[PTD Program] Registered 1/2 global Discord commands.']);
+    fail = false;
+    await registerCommands(client, { error: value => errors.push(value), info: value => summaries.push(value) });
+    assert.deepEqual(retired, [customerId]);
 });
 
-test('report posting adds a staff review link without waiting for verification setup', async () => {
+test('report posting adds a private review panel button without waiting for verification setup', async () => {
     const calls = [];
     const messages = [];
     let finish;
@@ -163,39 +177,53 @@ test('report posting adds a staff review link without waiting for verification s
         const uploaded = messages[index + 1];
         assert.equal(uploaded.components[0].components[0].customId, 'acceptReport');
         assert.equal(uploaded.components[1].components.length, 1);
-        assert.equal(uploaded.components[1].components[0].label, 'Check customer role');
-        assert.ok(uploaded.components[1].components[0].url.endsWith('/program/report-review/' + id + '#check-customer'));
+        assert.equal(uploaded.components[1].components[0].label, 'Verify customer');
+        assert.equal(uploaded.components[1].components[0].customId, 'ptd:report:' + id);
     }
     assert.deepEqual(calls, [21, 22]);
     finish();
 });
 
-test('customer command responses are ephemeral', async () => {
+test('welcome embeds show install only when needed and give store-only affiliates the portal', () => {
+    const { messageFor } = require('../src/program/notifications');
+    const onboarding = { action: 'registered', audience: 'representative', guild_id: guildId, tier: 'partner',
+        slug: 'test-studio', name: 'Test Studio' };
+    const settings = { origin: 'https://ptd.example', documentation: 'https://ptd.example/program/guide' };
+    const missing = JSON.parse(JSON.stringify(messageFor(onboarding, settings, botId)));
+    assert.deepEqual(missing.components[0].components.map(button => button.label), ['Add PTD', 'Store integration', 'Setup guide']);
+    const install = new URL(missing.components[0].components[0].url);
+    assert.equal(install.searchParams.get('permissions'), '0');
+    assert.equal(install.searchParams.get('guild_id'), guildId);
+    assert.doesNotMatch(missing.embeds[0].description, new RegExp(guildId + '|test-studio|https://'));
+    const configured = messageFor({ ...onboarding, discord_configured: true }, settings, botId, { installed: true, name: 'Studio Discord' });
+    assert.match(configured.embeds[0].description, /Studio Discord.*review your saved roles/);
+    assert.deepEqual(configured.components[0].components.map(button => button.label), ['Store integration', 'Setup guide']);
+    const store = messageFor({ ...onboarding, guild_id: null }, settings, botId);
+    assert.doesNotMatch(store.embeds[0].description, /organization setup/);
+    assert.equal(store.components[0].components[0].label, 'Store integration');
+});
+
+test('the customer command opens an ephemeral panel for the requested report', async () => {
     const command = require('../src/commands/slash/customer');
     const deferred = [];
     const replies = [];
     const interaction = {
         user: { id: botId },
-        options: { getString: () => null, getInteger: name => name === 'case' ? 21 : null, getSubcommand: () => 'affiliations' },
+        options: { getString: () => null, getInteger: name => name === 'case' ? 21 : null, getSubcommand: () => 'check' },
         deferReply: async value => { deferred.push(value); },
         editReply: async value => { replies.push(value); }
     };
-    await command.run({ program: {} }, null, interaction);
-    assert.deepEqual(deferred, [{ ephemeral: true }]);
-    assert.match(replies[0].content, /Use `\/customer check`/);
-    assert.deepEqual(replies[0].allowedMentions.parse, []);
-    interaction.options.getSubcommand = () => 'check';
-    interaction.options.getString = name => ({ organization: 'example-studio', product: 'example-editor' })[name] ?? null;
-    await command.run({ config: { themeColor: '#ffffff' }, program: { settings: { origin: 'https://ptd.example' }, checks: {
-        reportCheck: async (...args) => {
-            assert.deepEqual(args, [21, botId, 'example-studio', 'example-editor', 'discord']);
-            return { name: 'Example Studio', tier: 'affiliate', product: 'example-editor', source: 'discord',
-                status: 'verified', message: 'The reported user has a mapped Discord role for this scope.', checkedAt: 1700000000000 };
+    await command.run({ program: { settings: { origin: 'https://ptd.example' }, checks: {
+        requireStaffReport: async (id, actor) => {
+            assert.deepEqual([id, actor], [21, botId]);
+            return { id };
         }
     } } }, null, interaction);
-    assert.deepEqual(deferred[1], { ephemeral: true });
-    assert.match(replies[1].embeds[0].description, /mapped Discord role.*\nChecked <t:1700000000:f>/);
-    assert.equal(replies[1].embeds[0].fields.length, 0);
+    assert.deepEqual(deferred, [{ ephemeral: true }]);
+    assert.match(replies[0].embeds[0].title, /Report #21/);
+    assert.deepEqual(replies[0].allowedMentions.parse, []);
+    assert.deepEqual(replies[0].components[0].components.map(button => button.label),
+        ['Check organization', 'View verified affiliations', 'Report review']);
 });
 
 test('Discord adapter only fetches the bot and one authorized member and treats missing evidence as inconclusive', async () => {

@@ -7,6 +7,22 @@ function bounded(promise, timeout = 5000) {
 }
 
 function discordAdapter(client) {
+    function guildDetails(guildId) {
+        const guild = client.guilds.cache.get(guildId);
+        return { installed: Boolean(guild), name: guild?.name };
+    }
+
+    async function roleOptions(guildId) {
+        const guild = client.guilds.cache.get(guildId);
+        if (!guild?.available) return null;
+        try {
+            const roles = await bounded(guild.roles.fetch());
+            return [...roles.values()].filter(role => role.id !== guildId)
+                .sort((a, b) => b.position - a.position || a.name.localeCompare(b.name));
+        } catch {
+            return null;
+        }
+    }
     async function health(guildId, roleIds) {
         if (!guildId || !roleIds.length) return { ok: false, message: 'No customer roles are mapped for this product.' };
         try {
@@ -37,7 +53,7 @@ function discordAdapter(client) {
     }
 
     async function notify(audience, destination, content) {
-        const message = { content, allowedMentions: { parse: [], repliedUser: false } };
+        const message = { ...(typeof content === 'string' ? { content } : content), allowedMentions: { parse: [], repliedUser: false } };
         if (audience === 'owner_channel') {
             const channel = await bounded(client.channels.fetch(destination, { force: true }));
             if (channel?.type !== 'GUILD_TEXT' || channel.permissionsFor(channel.guild.roles.everyone)?.has('VIEW_CHANNEL') !== false) {
@@ -50,7 +66,7 @@ function discordAdapter(client) {
         }
     }
 
-    return { health, verify, notify };
+    return { health, verify, notify, guildDetails, roleOptions };
 }
 
 module.exports = discordAdapter;

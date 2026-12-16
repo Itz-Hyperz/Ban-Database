@@ -1,5 +1,5 @@
 const { ApplicationCommandManager } = require('discord.js');
-const { tierCommand, organizationCommand, customerCommand } = require('./commands');
+const { organizationCommand, customerCommand } = require('./commands');
 const { isDiscordId } = require('./validation');
 
 function errorDetails(error) {
@@ -16,17 +16,31 @@ async function registerCommands(client, logger = console) {
     const applicationId = client.application?.id ?? (await client.api.applications('@me').get())?.id;
     if (!isDiscordId(applicationId)) throw Object.assign(new Error('Missing Discord application ID.'), { code: 'APPLICATION_ID_MISSING' });
 
-    const commands = [tierCommand('affiliate'), tierCommand('partner'), organizationCommand, customerCommand];
+    const commands = [organizationCommand, customerCommand];
+    const endpoint = client.api.applications(applicationId).commands;
     const registered = [];
     for (const { info } of commands) {
         try {
-            await client.api.applications(applicationId).commands.post({ data: ApplicationCommandManager.transformCommand(info) });
+            await endpoint.post({ data: ApplicationCommandManager.transformCommand(info) });
             registered.push('/' + info.name);
         } catch (error) {
             logger.error('[PTD Program] Could not register /' + info.name + '. ' + errorDetails(error));
         }
     }
     logger.info('[PTD Program] Registered ' + registered.length + '/' + commands.length + ' global Discord commands.');
+    if (registered.length === commands.length) {
+        try {
+            const existing = await endpoint.get();
+            for (const command of existing) {
+                if (command.type === 1 && ['affiliate', 'partner'].includes(command.name) && isDiscordId(command.id) &&
+                    command.description === 'Manage approved PTD ' + command.name + ' organizations') {
+                    await client.api.applications(applicationId).commands(command.id).delete();
+                }
+            }
+        } catch (error) {
+            logger.error('[PTD Program] Could not retire legacy program commands. ' + errorDetails(error));
+        }
+    }
     return registered;
 }
 

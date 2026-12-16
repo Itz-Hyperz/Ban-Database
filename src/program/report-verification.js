@@ -1,4 +1,4 @@
-const { DAY, sources, choice, identifier, label, pageNumber, requireValue, digest } = require('./validation');
+const { DAY, sources, choice, identifier, pageNumber, requireValue, digest } = require('./validation');
 
 const sourceNames = { discord: 'Discord customer role', store: 'Store entitlement', manual: 'Representative attestation' };
 const explanations = {
@@ -36,11 +36,19 @@ function reportVerification({ db, orgs, discord, settings, now, reportAccess, cr
             'ON DUPLICATE KEY UPDATE report_id = report_verification_cases.report_id', [now(), id, report.userid]);
     }
 
-    async function reportOrganizations(id, actor, value) {
+    async function reportOrganizationPage(id, actor, page = 1) {
         await reportAccess(db.query, id, actor, 'staff');
-        const search = label(value, 100, 'organization search', true);
-        return db.query('SELECT slug, name, tier FROM organizations WHERE status = ? ' +
-            'AND (LOCATE(?, name) > 0 OR LOCATE(?, slug) > 0) ORDER BY name, slug LIMIT 15', ['active', search, search]);
+        const rows = await db.query('SELECT slug, name, tier FROM organizations WHERE status = ? ' +
+            'ORDER BY name, slug LIMIT 11 OFFSET ?', ['active', (pageNumber(page) - 1) * 10]);
+        return { rows: rows.slice(0, 10), page, more: rows.length > 10 };
+    }
+
+    async function reportRoleScopes(id, actor, slug) {
+        await reportAccess(db.query, id, actor, 'staff');
+        const org = await orgs.bySlug(db.query, slug);
+        requireValue(org.status === 'active', 'Select an active affiliate or partner.', 409, 'organization_inactive');
+        const scopes = await db.query('SELECT DISTINCT product FROM discord_roles WHERE organization_id = ? ORDER BY product LIMIT 20', [org.id]);
+        return { org, scopes: scopes.map(row => row.product) };
     }
 
     async function sourceConfigured(org, source) {
@@ -175,7 +183,8 @@ function reportVerification({ db, orgs, discord, settings, now, reportAccess, cr
         });
     }
 
-    return { linkReport, reportOrganizations, reportCheck, reportAffiliations };
+    return { linkReport, reportOrganizationPage, reportRoleScopes, reportCheck, reportAffiliations,
+        requireStaffReport: (id, actor) => reportAccess(db.query, id, actor, 'staff') };
 }
 
 module.exports = { reportVerification, sourceNames, explanations };

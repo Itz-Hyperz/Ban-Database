@@ -3,9 +3,8 @@ async function deliverReport(client, channel, embed, buttons) {
     const id = match ? Number(match[1]) : null;
     if (!client.program || !id || id > 2147483647) return channel.send({ embeds: [embed], components: [buttons] });
 
-    const review = client.program.settings.origin + '/program/report-review/' + id;
     const verification = new client.discord.MessageActionRow().addComponents(
-        new client.discord.MessageButton().setStyle('LINK').setLabel('Check customer role').setURL(review + '#check-customer')
+        new client.discord.MessageButton().setStyle('SECONDARY').setLabel('Verify customer').setCustomId('ptd:report:' + id)
     );
     const message = await channel.send({ embeds: [embed], components: [buttons, verification] });
     // Report delivery succeeds independently of optional verification storage.
