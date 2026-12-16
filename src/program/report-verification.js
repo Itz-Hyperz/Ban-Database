@@ -1,4 +1,4 @@
-const { DAY, sources, choice, identifier, label, pageNumber, requireValue, ProgramError } = require('./validation');
+const { DAY, sources, choice, identifier, pageNumber, requireValue, digest } = require('./validation');
 
 const sourceNames = { discord: 'Discord customer role', store: 'Store entitlement', manual: 'Representative attestation' };
 const explanations = {
@@ -12,10 +12,15 @@ const explanations = {
     withdrawn: 'The customer withdrew authorization and cleared the result.',
     invalidated: 'PTD staff invalidated this verification request.'
 };
+const discordExplanations = {
+    verified: 'The reported user has a mapped Discord role for this scope.',
+    not_confirmed: 'No mapped Discord role was found for the reported user.',
+    unavailable: 'Discord or the role mapping is currently unavailable.'
+};
 
 // Report commands and pages delegate case authorization, consent and provider checks to the shared service.
-function reportVerification({ db, orgs, discord, settings, now, reportAccess, create, discordCheck, withRequest,
-    view, state, limit, log, canCheckDiscord, parseReportId, isDiscordId }) {
+function reportVerification({ db, orgs, discord, settings, now, reportAccess, create, withRequest,
+    view, state, limit, log, parseReportId, isDiscordId }) {
     function audit(query, id, actor, action, org, product, outcome) {
         const time = now();
         return query('INSERT INTO report_verification_audit (report_id, actor_id, action, organization_id, product, outcome, created_at, delete_after) ' +
@@ -31,20 +36,54 @@ function reportVerification({ db, orgs, discord, settings, now, reportAccess, cr
             'ON DUPLICATE KEY UPDATE report_id = report_verification_cases.report_id', [now(), id, report.userid]);
     }
 
-    async function reportOrganizations(id, actor, value) {
+    async function reportOrganizationPage(id, actor, page = 1) {
         await reportAccess(db.query, id, actor, 'staff');
-        const search = label(value, 100, 'organization search', true);
-        return db.query('SELECT slug, name, tier FROM organizations WHERE status = ? ' +
-            'AND (LOCATE(?, name) > 0 OR LOCATE(?, slug) > 0) ORDER BY name, slug LIMIT 15', ['active', search, search]);
+        const rows = await db.query('SELECT slug, name, tier FROM organizations WHERE status = ? ' +
+            'ORDER BY name, slug LIMIT 11 OFFSET ?', ['active', (pageNumber(page) - 1) * 10]);
+        return { rows: rows.slice(0, 10), page, more: rows.length > 10 };
     }
 
-    async function availableSource(org, product, selected) {
-        const [available] = await db.query('SELECT ' +
-            'EXISTS (SELECT 1 FROM discord_roles WHERE organization_id = ? AND product = ?) AS discord, ' +
-            'EXISTS (SELECT 1 FROM store_credentials WHERE organization_id = ? AND expires_at > ?) AS store',
-        [org.id, product, org.id, now()]);
-        const enabled = { discord: Boolean(org.guild_id && available.discord), store: Boolean(available.store), manual: Boolean(org.manual_enabled) };
-        return selected ? (enabled[selected] ? selected : null) : sources.find(source => enabled[source]);
+    async function reportRoleScopes(id, actor, slug) {
+        await reportAccess(db.query, id, actor, 'staff');
+        const org = await orgs.bySlug(db.query, slug);
+        requireValue(org.status === 'active', 'Select an active affiliate or partner.', 409, 'organization_inactive');
+        const scopes = await db.query('SELECT DISTINCT product FROM discord_roles WHERE organization_id = ? ORDER BY product LIMIT 20', [org.id]);
+        return { org, scopes: scopes.map(row => row.product) };
+    }
+
+    async function sourceConfigured(org, source) {
+        if (source === 'manual') return Boolean(org.manual_enabled);
+        const [credential] = await db.query('SELECT 1 FROM store_credentials WHERE organization_id = ? AND expires_at > ?',
+            [org.id, now()]);
+        return Boolean(credential);
+    }
+
+    async function checkDiscordRole(report, actor, org, product) {
+        const roles = org.guild_id ? await db.query('SELECT r.role_id FROM discord_roles r JOIN organizations o ON o.id = r.organization_id ' +
+            'WHERE r.organization_id = ? AND r.product = ? AND o.status = ? AND o.access_version = ? AND o.discord_version = ? ORDER BY r.role_id',
+        [org.id, product, 'active', org.access_version, org.discord_version]) : [];
+        let status = 'unavailable';
+        let checkedAt;
+        let message = org.guild_id ? 'No Discord role is mapped for this organization and product scope.' :
+            'This organization has no approved Discord server.';
+        if (roles.length) {
+            await limit('discord:' + digest(report.userid).toString('hex'), 10);
+            status = await discord.verify(org.guild_id, roles.map(row => row.role_id), report.userid);
+            checkedAt = now();
+            message = discordExplanations[status];
+        }
+        return db.transaction(async query => {
+            const currentOrg = await orgs.bySlug(query, org.slug, true);
+            const currentReport = await reportAccess(query, report.id, actor, 'staff', true);
+            requireValue(
+                currentReport.userid === report.userid && currentOrg.id === org.id && currentOrg.status === 'active' &&
+                currentOrg.access_version === org.access_version && currentOrg.discord_version === org.discord_version,
+                'The report or Discord role mapping changed. Run the check again.', 409, 'request_inactive'
+            );
+            await audit(query, report.id, actor, 'customer_check', currentOrg, product, status);
+            return { organization: currentOrg.slug, name: currentOrg.name, tier: currentOrg.tier,
+                product, source: 'discord', status, message, checkedAt };
+        });
     }
 
     async function requestLink(id, actor, requestId, notify) {
@@ -76,35 +115,27 @@ function reportVerification({ db, orgs, discord, settings, now, reportAccess, cr
         return { path, delivery };
     }
 
-    async function reportCheck(id, actor, slug, product = 'general', selected, notify = false) {
+    async function reportCheck(id, actor, slug, product = 'general', selected = 'discord', notify = false) {
         id = parseReportId(id);
         const report = await reportAccess(db.query, id, actor, 'staff');
         identifier(slug);
         identifier(product, 'product slug');
-        if (selected !== undefined) choice(selected, sources, 'verification source');
+        choice(selected, sources, 'verification source');
         await limit('report-staff:' + actor, 90);
         const org = await orgs.bySlug(db.query, slug);
         requireValue(org.status === 'active', 'Select an active affiliate or partner.', 409, 'organization_inactive');
         await limit('report-org:' + org.id, 120);
+        if (selected === 'discord') return checkDiscordRole(report, actor, org, product);
+
         const existing = await db.query('SELECT * FROM verifications WHERE report_id = ? AND organization_id = ? AND product = ? ' +
-            'AND delete_after > ? AND state IN (?)' + (selected ? ' AND source = ?' : '') + ' ORDER BY created_at DESC, id LIMIT 30',
-        [id, org.id, product, now(), ['awaiting_consent', 'authorized', 'completed'], ...(selected ? [selected] : [])]);
+            'AND delete_after > ? AND state IN (?) AND source = ? ORDER BY created_at DESC, id LIMIT 30',
+        [id, org.id, product, now(), ['awaiting_consent', 'authorized', 'completed'], selected]);
         const current = record => state(record, org);
         let record = existing.find(row => current(row) === 'verified') ||
             existing.find(row => current(row) === 'not_confirmed') ||
-            existing.find(row => canCheckDiscord(row, org)) ||
             existing.find(row => ['authorized', 'awaiting_consent'].includes(current(row)));
-        if (record && canCheckDiscord(record, org)) {
-            try {
-                await discordCheck(id, actor, record.id);
-            } catch (error) {
-                // A parallel check or withdrawal can win after the provider call. Read the current row below.
-                if (!(error instanceof ProgramError) || error.code !== 'request_inactive') throw error;
-            }
-        }
-        if (!record) {
-            const source = await availableSource(org, product, selected);
-            if (source) record = { id: await create(id, actor, slug, product, source) };
+        if (!record && await sourceConfigured(org, selected)) {
+            record = { id: await create(id, actor, slug, product, selected) };
         }
         const outcome = await db.transaction(async query => {
             const live = record ? await withRequest(query, record.id, id) : null;
@@ -152,7 +183,8 @@ function reportVerification({ db, orgs, discord, settings, now, reportAccess, cr
         });
     }
 
-    return { linkReport, reportOrganizations, reportCheck, reportAffiliations };
+    return { linkReport, reportOrganizationPage, reportRoleScopes, reportCheck, reportAffiliations,
+        requireStaffReport: (id, actor) => reportAccess(db.query, id, actor, 'staff') };
 }
 
 module.exports = { reportVerification, sourceNames, explanations };

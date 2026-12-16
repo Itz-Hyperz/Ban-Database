@@ -1,12 +1,14 @@
-const database = require('./database');
+const { isIP } = require('node:net');
 const mysql = require('mysql');
+const database = require('./database');
 const organizations = require('./organizations');
 const verification = require('./verification');
 const discordAdapter = require('./discord');
 const { notifications } = require('./notifications');
 const { assertSchema } = require('./schema');
-const programHttp = require('./http');
-const { tierCommand, organizationCommand, customerCommand } = require('./commands');
+const { programHttp } = require('./http');
+const { website } = require('./web');
+const { registerCommands, errorDetails } = require('./register-commands');
 const { HOUR, httpsUrl, discordId, isDiscordId } = require('./validation');
 
 function readSettings(config, env = process.env) {
@@ -16,15 +18,19 @@ function readSettings(config, env = process.env) {
     }
     const origin = new URL(httpsUrl(config.website.domain)).origin;
     if (new URL(config.website.domain).href !== origin + '/') throw new Error('Configure website.domain as an HTTPS origin.');
-    if (Buffer.byteLength(env.PTD_SESSION_SECRET || '') < 32) throw new Error('Set a random PTD_SESSION_SECRET of at least 32 bytes.');
     const retentionDays = Number(env.PTD_PROGRAM_RETENTION_DAYS || 30);
     if (!Number.isInteger(retentionDays) || retentionDays < 2 || retentionDays > 90) {
         throw new Error('PTD_PROGRAM_RETENTION_DAYS must be an integer between 2 and 90.');
     }
     const logoOrigins = new Set([origin, ...(env.PTD_PROGRAM_LOGO_ORIGINS || '').split(',')
         .map(value => value.trim()).filter(Boolean).map(value => new URL(httpsUrl(value)).origin)]);
+    const proxyIps = (env.PTD_PROGRAM_TRUSTED_PROXY_IPS || '').split(',').map(value => value.trim()).filter(Boolean);
+    if (!proxyIps.every(ip => isIP(ip) && !ip.includes('%'))) {
+        throw new Error('PTD_PROGRAM_TRUSTED_PROXY_IPS must contain only individual IPv4 or IPv6 addresses.');
+    }
     return {
-        origin, logoOrigins, retentionDays, sessionSecret: env.PTD_SESSION_SECRET,
+        origin, logoOrigins, retentionDays, themeColor: config.themeColor,
+        trustedProxies: ['loopback', ...new Set(proxyIps)],
         documentation: env.PTD_PROGRAM_DOCS_URL ? httpsUrl(env.PTD_PROGRAM_DOCS_URL) : origin + '/program/guide',
         support: env.PTD_PROGRAM_SUPPORT_URL ? httpsUrl(env.PTD_PROGRAM_SUPPORT_URL) : null,
         inquiries: env.PTD_PROGRAM_INQUIRY_URL ? httpsUrl(env.PTD_PROGRAM_INQUIRY_URL) : null,
@@ -53,18 +59,17 @@ function configure(client, app, db, settings) {
     const orgs = organizations(db, discord, settings, owners);
     const checks = verification(db, orgs, discord, settings);
     const outbox = notifications(db, orgs, discord, settings, owners, () => client.user.id);
-    const program = { db, settings, orgs, checks, outbox };
-    app.use(programHttp({ config: client.config, program }));
+    const program = { settings, orgs, checks, outbox, discord };
+    program.pages = website(client.config, program);
+    app.use(programHttp(program));
     client.program = program;
+    registerCommands(client).catch(error => {
+        console.error('[PTD Program] Could not start Discord command registration. ' + errorDetails(error));
+    });
     const background = (name, action) => () => action().catch(() => console.error('[PTD Program] ' + name + ' failed.'));
     const delivery = background('Notification delivery', outbox.deliver);
     const cleanup = background('Retention cleanup', checks.prune);
     const onReady = () => {
-        for (const command of [tierCommand('affiliate'), tierCommand('partner'), organizationCommand, customerCommand]) {
-            client.application?.commands.create(command.info).catch(() => {
-                console.error('[PTD Program] Could not register /' + command.info.name + '.');
-            });
-        }
         delivery();
         cleanup();
         setInterval(delivery, 5000).unref();

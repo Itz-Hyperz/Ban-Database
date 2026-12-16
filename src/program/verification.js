@@ -326,8 +326,8 @@ function verification(db, orgs, discord, settings, now = Date.now) {
     }
 
     return { requests, create, customerAction, discordCheck, invalidate, storeHealth, submitStore, attest, prune,
-        ...reportVerification({ db, orgs, discord, settings, now, reportAccess, create, discordCheck, withRequest,
-            view, state, limit, log, canCheckDiscord, parseReportId, isDiscordId }) };
+        ...reportVerification({ db, orgs, discord, settings, now, reportAccess, create, withRequest,
+            view, state, limit, log, parseReportId, isDiscordId }) };
 }
 
 module.exports = verification;

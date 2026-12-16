@@ -1,8 +1,10 @@
 const fs = require('node:fs');
 module.exports = async function(client, con, interaction) {
     try {
+        if (interaction.customId?.startsWith('ptd:')) return await require('../program/panels').component(client, interaction);
         if (['affiliate', 'partner', 'organization', 'customer'].includes(interaction.commandName)) {
-            const command = require('../commands/slash/' + interaction.commandName);
+            const command = ['affiliate', 'partner'].includes(interaction.commandName) ? require('../program/commands').legacyTierCommand :
+                require('../commands/slash/' + interaction.commandName);
             if (interaction.isAutocomplete()) return await command.autocomplete(client, interaction);
             if (interaction.isCommand()) return await command.run(client, con, interaction);
         }
