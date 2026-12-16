@@ -23,19 +23,26 @@ module.exports = async function(client, con, app) {
         });
     }));
 
-    // Express App Initialization
-    var multerStorage = multer.memoryStorage()
-    app.use(multer({ storage: multerStorage }).any());
-    app.use(bodyParser.urlencoded({ extended: false }))
-    app.use(session({
+    const dashboardSession = session({
         secret: 'keyboard cat',
         resave: false,
         saveUninitialized: false,
         cookie: {maxAge: 31556952000},
-    }));
+    });
+    const initializePassport = passport.initialize();
+    const restorePassportSession = passport.session();
+    if (process.env.PTD_PROGRAM_ENABLED === '1') {
+        require('../program/http').mountWebsite(app, client, [dashboardSession, initializePassport, restorePassportSession]);
+    }
+
+    // Express App Initialization
+    var multerStorage = multer.memoryStorage()
+    app.use(multer({ storage: multerStorage }).any());
+    app.use(bodyParser.urlencoded({ extended: false }))
+    app.use(dashboardSession);
     app.use(express.json());
-    app.use(passport.initialize());
-    app.use(passport.session());
+    app.use(initializePassport);
+    app.use(restorePassportSession);
     app.use(express.static('public'));
     app.use('/assets', express.static(__dirname + '/public/assets'))
     app.use('/evidence', express.static(__dirname + '/public/evidence'))
@@ -523,7 +530,16 @@ module.exports = async function(client, con, app) {
 
     // Discord Authentication
     app.get('/auth/discord', passport.authenticate('discord'));
-    app.get('/auth/discord/callback', passport.authenticate('discord', {failureRedirect: '/'}), async function(req, res) {
+    app.get('/auth/discord/callback', (req, res, next) => {
+        const destination = client.program && req.session?.programReturnTo;
+        if (typeof destination === 'string' && destination.startsWith('/program/')) {
+            // Passport regenerates the dashboard session during sign-in.
+            res.locals.programReturnTo = destination;
+            delete req.session.programReturnTo;
+        }
+        next();
+    }, passport.authenticate('discord', {failureRedirect: '/'}), async function(req, res) {
+        if (res.locals.programReturnTo) return res.redirect(res.locals.programReturnTo);
         req.session?.loginRef ? res.redirect(req.session.loginRef) : res.redirect('/');
         delete req.session?.loginRef
     });

@@ -2,17 +2,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
-const { createHmac, randomBytes } = require('node:crypto');
+const { randomBytes } = require('node:crypto');
 const { promisify } = require('node:util');
 const mysql = require('mysql');
 const express = require('express');
+const passport = require('passport');
+const dashboard = require('../src/dashboard/routing');
 const createDb = require('../src/program/database');
 const organizations = require('../src/program/organizations');
 const verification = require('../src/program/verification');
 const { notifications } = require('../src/program/notifications');
 const { readSettings } = require('../src/program');
 const { DAY, HOUR } = require('../src/program/validation');
-const programHttp = require('../src/program/http');
+const { programHttp } = require('../src/program/http');
+const { website } = require('../src/program/web');
 const { tables } = require('../src/program/schema');
 const migrate = require('../migrations/migrate-affiliate-partner-program');
 const { submitFixture } = require('../examples/store-fixture');
@@ -28,7 +31,7 @@ const config = {
     website: { ...require('../config').website, domain: 'https://ptd.example', oauthId: ids.bot, oauthToken: 'dummy' }
 };
 const settings = readSettings(config, {
-    PTD_PROGRAM_ENABLED: '1', PTD_SESSION_SECRET: 'integration-test-only-session-secret',
+    PTD_PROGRAM_ENABLED: '1',
     PTD_PROGRAM_SUPPORT_URL: 'https://ptd.example/support', PTD_PROGRAM_OWNER_CHANNEL: ids.alerts,
     PTD_PROGRAM_LOGO_ORIGINS: 'https://images.example', PTD_PROGRAM_RETENTION_DAYS: '2'
 });
@@ -164,29 +167,49 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     await checks.linkReport(seedReport);
     const outbox = notifications(db, orgs, discord, settings, config.botOwners, () => ids.bot, now);
     const app = express();
-    app.use(programHttp({ config, program: { db, settings, orgs, checks } }));
-    app.get('/auth/discord', (req, res) => res.send('Legacy sign-in'));
+    const program = { settings, orgs, checks };
+    program.pages = website(config, program);
+    app.use(programHttp(program));
+    const previousProgramFlag = process.env.PTD_PROGRAM_ENABLED;
+    process.env.PTD_PROGRAM_ENABLED = '1';
+    try {
+        await dashboard({ config, program, user: { avatarURL: () => '' } }, pool, app);
+    } finally {
+        if (previousProgramFlag === undefined) delete process.env.PTD_PROGRAM_ENABLED;
+        else process.env.PTD_PROGRAM_ENABLED = previousProgramFlag;
+    }
+    const strategy = passport._strategy('discord');
+    t.mock.method(strategy._oauth2, 'getOAuthAccessToken', (code, params, done) => {
+        assert.ok(Object.values(ids).includes(code));
+        done(null, code, 'fixture-refresh-token', {});
+    });
+    t.mock.method(strategy, 'userProfile', (id, done) => done(null, { id }));
     server = await new Promise(resolve => {
         const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
     });
     const origin = 'http://127.0.0.1:' + server.address().port;
     const request = (path, options = {}) => fetch(origin + path, {
-        ...options, headers: { 'X-Forwarded-Proto': 'https', ...options.headers }, redirect: 'manual'
+        ...options, headers: { ...(path.startsWith('/api/v1/') ? { 'X-Forwarded-Proto': 'https' } : {}), ...options.headers },
+        redirect: 'manual'
     });
     const get = (path, token) => request(path, { headers: { Authorization: 'Bearer ' + token } });
     const storeResult = (token, body) => request('/api/v1/store/results', {
         method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
     });
-    async function signedSession(actor) {
-        const sid = randomBytes(24).toString('base64url');
-        const signature = createHmac('sha256', settings.sessionSecret).update(sid).digest('base64').replace(/=+$/, '');
-        const csrf = randomBytes(32).toString('hex');
-        const expires = Date.now() + DAY;
-        const session = { cookie: { secure: true, originalMaxAge: DAY, expires: new Date(expires) }, passport: { user: actor },
-            programCsrf: csrf };
-        await db.query('INSERT INTO web_sessions (sid, data, expires_at) VALUES (?, ?, ?)', [sid, JSON.stringify(session), expires]);
-        return { csrf, cookie: '__Host-ptd-program=' + encodeURIComponent('s:' + sid + '.' + signature) };
+    async function signedSession(actor, formPath) {
+        const response = await request('/auth/discord/callback?code=' + actor);
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get('location'), '/');
+        const cookie = response.headers.get('set-cookie').split(';')[0];
+        assert.match(cookie, /^connect\.sid=/);
+        const result = { cookie };
+        if (formPath) {
+            const form = await request(formPath, { headers: { Cookie: cookie } });
+            assert.equal(form.status, 200);
+            result.csrf = (await form.text()).match(/name="_csrf" value="([a-f0-9]{64})"/)[1];
+        }
+        return result;
     }
     async function proof(source, product = 'general') {
         const id = await checks.create(seedReport, ids.staff, profile.slug, product, source);
@@ -311,29 +334,31 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal(legacyBan.active, 1);
     });
 
-    await t.test('OAuth session protections, staff dashboard, and representative-only credential setup', async () => {
-        const anonymous = await request('/program/admin');
+    await t.test('dashboard sign-in restores the program destination and keeps program authorization and CSRF checks', async () => {
+        const reportReview = '/program/report-review/' + seedReport + '?affiliations=1';
+        const anonymous = await request(reportReview);
         assert.equal(anonymous.status, 302);
-        assert.equal(anonymous.headers.get('location'), '/program/auth/discord');
-        const start = await request('/program/auth/discord');
+        assert.equal(anonymous.headers.get('location'), '/auth/discord');
+        const anonymousCookie = anonymous.headers.get('set-cookie').split(';')[0];
+        assert.match(anonymousCookie, /^connect\.sid=/);
+        const start = await request('/auth/discord', { headers: { Cookie: anonymousCookie } });
         const parameters = new URL(start.headers.get('location')).searchParams;
-        assert.ok(parameters.get('state'));
-        assert.equal(parameters.get('scope'), 'identify');
-        assert.equal(parameters.get('redirect_uri'), settings.origin + '/program/auth/discord/callback');
-        const oauthSession = start.headers.get('set-cookie');
-        assert.match(oauthSession, /^__Host-ptd-program=.*; Path=\/.*; Secure/);
-        assert.equal((await request('/program/auth/discord/callback?code=test&state=invalid', {
-            headers: { Cookie: oauthSession.split(';')[0] }
-        })).status, 403);
-        const legacy = await request('/auth/discord');
-        assert.equal(await legacy.text(), 'Legacy sign-in');
-        assert.equal(legacy.headers.get('set-cookie'), null);
+        assert.equal(parameters.get('redirect_uri'), settings.origin + '/auth/discord/callback');
+        const callback = await request('/auth/discord/callback?code=' + ids.staff, { headers: { Cookie: anonymousCookie } });
+        assert.equal(callback.status, 302);
+        assert.equal(callback.headers.get('location'), reportReview);
+        const staffCookie = callback.headers.get('set-cookie').split(';')[0];
+        assert.match(staffCookie, /^connect\.sid=/);
+        assert.notEqual(staffCookie, anonymousCookie);
+        assert.equal((await request(reportReview, { headers: { Cookie: staffCookie } })).status, 200);
+        assert.equal((await request(reportReview, { headers: { Cookie: anonymousCookie } })).status, 302);
+
         const admin = await signedSession(owner);
         const nonAdmin = await signedSession(ids.staff);
-        const rep = await signedSession(ids.rep);
+        const rep = await signedSession(ids.rep, '/program/integration/' + profile.slug);
         const customer = await signedSession(ids.customer);
         assert.equal((await request('/program/admin', {
-            headers: { Cookie: admin.cookie.replace('__Host-ptd-program', 'connect.sid') }
+            headers: { Cookie: admin.cookie.replace('connect.sid', '__Host-ptd-program') }
         })).status, 302);
         assert.equal((await request('/program/admin', { headers: { Cookie: admin.cookie } })).status, 200);
         assert.equal((await request('/program/admin', { headers: { Cookie: nonAdmin.cookie } })).status, 403);
@@ -353,6 +378,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
             method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
             body: new URLSearchParams({ _csrf: '0'.repeat(64), action: 'issue' })
         })).status, 403);
+        assert.equal((await request('/program/integration/' + profile.slug, {
+            method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
+            body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue', extra: 'x'.repeat(8192) })
+        })).status, 413);
         const response = await request('/program/integration/' + profile.slug, {
             method: 'POST', headers: { Cookie: rep.cookie, Origin: settings.origin },
             body: new URLSearchParams({ _csrf: rep.csrf, action: 'issue' })

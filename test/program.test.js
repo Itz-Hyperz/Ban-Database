@@ -4,7 +4,7 @@ const discord = require('discord.js');
 const { Collection, ApplicationCommand } = discord;
 const express = require('express');
 const { readSettings } = require('../src/program');
-const programHttp = require('../src/program/http');
+const { programHttp } = require('../src/program/http');
 const mountProgram = require('../src/program/mount');
 const discordAdapter = require('../src/program/discord');
 const { registerCommands } = require('../src/program/register-commands');
@@ -17,7 +17,7 @@ const customerId = '200000000000000004';
 
 test('program settings and identity validation', () => {
     assert.equal(readSettings({}, {}), null);
-    const env = { PTD_PROGRAM_ENABLED: '1', PTD_SESSION_SECRET: 'test-only-placeholder-session-secret' };
+    const env = { PTD_PROGRAM_ENABLED: '1' };
     const config = { website: { domain: 'https://ptd.example' }, botOwners: [botId] };
     const settings = readSettings(config, env);
     assert.equal(settings.documentation, 'https://ptd.example/program/guide');
@@ -29,7 +29,6 @@ test('program settings and identity validation', () => {
         assert.throws(() => readSettings(config, { ...env, PTD_PROGRAM_TRUSTED_PROXY_IPS: invalidProxy }), /individual IPv4 or IPv6/);
     }
     assert.throws(() => readSettings(config, { ...env, PTD_PROGRAM_RETENTION_DAYS: '999' }));
-    assert.throws(() => readSettings(config, { PTD_PROGRAM_ENABLED: '1' }));
     assert.throws(() => readSettings({ ...config, website: { domain: 'http://ptd.example' } }, env));
     assert.throws(() => readSettings({ ...config, botOwners: ['YOUR_USER_ID_HERE'] }, env));
     assert.throws(() => httpsUrl('https://user:password@ptd.example'));
@@ -85,10 +84,10 @@ test('program slash schemas serialize through Discord.js 13', () => {
     }
 });
 
-test('program login accepts HTTPS from the configured proxy and still requires a secure cookie', async t => {
-    const config = { website: { domain: 'https://ptd.example', oauthId: botId, oauthToken: 'test-oauth-token' }, botOwners: [botId] };
+test('the store API requires HTTPS from a configured proxy', async t => {
+    const config = { website: { domain: 'https://ptd.example' }, botOwners: [botId] };
     const settings = readSettings(config, {
-        PTD_PROGRAM_ENABLED: '1', PTD_SESSION_SECRET: 'test-only-placeholder-session-secret', PTD_PROGRAM_TRUSTED_PROXY_IPS: '172.18.0.2'
+        PTD_PROGRAM_ENABLED: '1', PTD_PROGRAM_TRUSTED_PROXY_IPS: '172.18.0.2'
     });
     const app = express();
     let peerIp = '172.18.0.3';
@@ -97,25 +96,23 @@ test('program login accepts HTTPS from the configured proxy and still requires a
         Object.defineProperty(req.socket, 'remoteAddress', { value: peerIp, configurable: true });
         next();
     });
-    app.use(programHttp({ config, program: { db: { query: async () => [] }, settings } }));
+    app.use(programHttp({ settings, checks: {} }));
     const server = await new Promise(resolve => {
         const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
     });
     t.after(() => new Promise(resolve => server.close(resolve)));
-    const url = 'http://127.0.0.1:' + server.address().port + '/program/auth/discord';
+    const url = 'http://127.0.0.1:' + server.address().port + '/api/v1/store/health';
     const get = protocol => fetch(url, {
         redirect: 'manual', headers: { Connection: 'close', 'X-Forwarded-Proto': protocol }
     });
 
     const untrusted = await get('https');
     assert.equal(untrusted.status, 403);
-    assert.equal(await untrusted.text(), 'Open this page over HTTPS.');
-    assert.equal(untrusted.headers.has('set-cookie'), false);
+    assert.equal((await untrusted.json()).error.code, 'https_required');
     peerIp = '172.18.0.2';
     assert.equal((await get('http')).status, 403);
     const secure = await get('https');
-    assert.equal(secure.status, 302);
-    assert.match(secure.headers.get('set-cookie'), /^__Host-ptd-program=.*; Secure(?:;|$)/);
+    assert.equal(secure.status, 401);
 });
 
 test('the program registers its four global commands before gateway ready and reports individual failures', async () => {
