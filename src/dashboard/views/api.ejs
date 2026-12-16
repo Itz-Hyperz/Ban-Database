@@ -17,6 +17,9 @@
         <div class="container text-white text-center container1">
             <div class="section-label">Developers</div>
             <h1 class="worksans section-title" style="font-size: 1.75rem;">API Endpoints</h1>
+            <% if (typeof programEnabled !== 'undefined' && programEnabled) { %>
+                <p><a href="/program/guide">Affiliate and partner store API v1</a></p>
+            <% } %>
             <p class="section-desc">Make sure to get an API key and send a <code>authorization</code> header containing it in your request. You can get a key by contacting staff and having one created for you!</p>
 
             <ul class="nobull">

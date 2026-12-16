@@ -95,6 +95,7 @@ const init = async function() {
         }
 
         const app = express()
+        if (process.env.PTD_PROGRAM_ENABLED === '1') require('./program/mount')(client, app);
         app.listen(client.config.port)
 
         // Ready File Handling Slash Commands

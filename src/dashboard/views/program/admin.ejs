@@ -1,0 +1,45 @@
+<%- include('_top', { title: 'Organization administration' }) %>
+<p><a href="/program/report-review">Open a report verification review</a></p>
+<section class="program-section">
+    <h2>Find an organization</h2>
+    <form method="get" class="program-inline">
+        <label>Search <input name="search" maxlength="100" value="<%= filters.search || '' %>"></label>
+        <label>Tier <select name="tier">
+            <option value="">Any</option>
+            <% for (const tier of tiers) { %><option <%= filters.tier === tier ? 'selected' : '' %>><%= tier %></option><% } %>
+        </select></label>
+        <label>Status <select name="status">
+            <option value="">Any</option>
+            <% for (const status of statuses) { %><option <%= filters.status === status ? 'selected' : '' %>><%= status %></option><% } %>
+        </select></label>
+        <label>Integration <select name="integration">
+            <option value="">Any</option>
+            <% for (const integration of ['discord', 'store', 'unconfigured']) { %>
+                <option <%= filters.integration === integration ? 'selected' : '' %>><%= integration %></option>
+            <% } %>
+        </select></label>
+        <button>Filter</button>
+    </form>
+    <ul>
+        <% for (const org of directory.rows) { %>
+            <li><a href="/program/admin/<%= org.slug %>"><%= org.name %></a>
+                (<%= org.slug %>) · <%= org.tier %> · <%= org.status %>
+                <%= org.discord_configured ? ' · Discord' : '' %><%= org.store_configured ? ' · Store' : '' %></li>
+        <% } %>
+    </ul>
+    <% if (!directory.rows.length) { %><p>No organizations match these filters.</p><% } %>
+    <p>Page <%= directory.page %>
+        <% if (directory.page > 1) { %><a href="<%= pageLink(directory.page - 1) %>">Previous page</a><% } %>
+        <% if (directory.more && directory.page < 9999) { %><a href="<%= pageLink(directory.page + 1) %>">Next page</a><% } %>
+    </p>
+</section>
+<section class="program-section">
+    <h2>Register an approved affiliate</h2>
+    <form method="post" class="program-form">
+        <%- include('_csrf') %>
+        <label>Stable slug <input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="48" required></label>
+        <%- include('_profile', { organization: {} }) %>
+        <button>Register and queue onboarding</button>
+    </form>
+</section>
+<%- include('_end') %>

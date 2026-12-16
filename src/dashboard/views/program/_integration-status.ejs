@@ -1,0 +1,11 @@
+<p>Approved server: <%= organization.guild_id || 'None' %></p>
+<% if (organization.roles.length) { %>
+    <ul><% for (const role of organization.roles) { %><li><%= role.product %> · Discord role <%= role.role_id %></li><% } %></ul>
+<% } else { %><p>No Discord role mappings are configured.</p><% } %>
+<% if (organization.store) { %>
+    <p>Store credential <%= organization.store.current ? 'expires' : 'expired' %>
+        <%= new Date(organization.store.expires_at).toISOString() %>.
+        <% if (organization.store.last_used_at) { %>Last successful submission <%= new Date(organization.store.last_used_at).toISOString() %>.<% } %>
+    </p>
+<% } else { %><p>No store credential is configured.</p><% } %>
+<p>Representative verification is <%= organization.manual_enabled ? 'enabled' : 'disabled' %>.</p>

@@ -1,0 +1,66 @@
+<%- include('_top', { title: organization.name }) %>
+<p><a href="/program/admin">All organizations</a> · <a href="/program/integration/<%= organization.slug %>">Integration settings</a></p>
+<p><%= organization.slug %> · <%= organization.tier %> · <%= organization.status %></p>
+<dl>
+    <% for (const [label, stamp] of [['Registered', organization.created_at], ['Updated', organization.updated_at],
+        ['Last activated', organization.activated_at], ['Last suspended', organization.suspended_at], ['Removed', organization.removed_at]]) { %>
+        <% if (stamp) { %><dt><%= label %></dt><dd><%= new Date(stamp).toISOString() %></dd><% } %>
+    <% } %>
+</dl>
+<% if (organization.status !== 'removed') { %>
+    <section class="program-section">
+        <h2>Profile and representatives</h2>
+        <form method="post" class="program-form">
+            <%- include('_csrf') %>
+            <%- include('_profile') %>
+            <label class="program-check"><input type="checkbox" name="confirm" value="yes">
+                Confirm a guild change or representative removal and its verification access changes</label>
+            <button name="action" value="edit">Save profile</button>
+        </form>
+    </section>
+    <section class="program-section">
+        <h2>Lifecycle and tier</h2>
+        <form method="post" class="program-form">
+            <%- include('_csrf') %>
+            <label>New status <select name="status">
+                <option value="active">Active</option><option value="suspended">Suspended</option><option value="removed">Removed</option>
+            </select></label>
+            <label>Reason (optional) <input name="reason" maxlength="170"></label>
+            <label class="program-check"><input type="checkbox" name="confirm" value="yes"> Confirm suspension or removal and revoke verification access</label>
+            <button name="action" value="status">Update status</button>
+        </form>
+        <form method="post" class="program-inline">
+            <%- include('_csrf') %>
+            <label>New tier <select name="tier">
+                <% for (const tier of tiers) { %><option <%= organization.tier === tier ? 'selected' : '' %>><%= tier %></option><% } %>
+            </select></label>
+            <label>Reason (optional) <input name="reason" maxlength="170"></label>
+            <button name="action" value="tier">Update tier</button>
+        </form>
+    </section>
+<% } else { %>
+    <p>Representatives: <%= organization.representatives.join(', ') %></p>
+    <p><%= organization.description %> · <%= organization.website %></p>
+<% } %>
+<section class="program-section">
+    <h2>Verification setup</h2>
+    <%- include('_integration-status', { organization }) %>
+</section>
+<section class="program-section">
+    <h2>Recent administrative changes</h2>
+    <ul><% for (const change of organization.changes) { %>
+        <li><%= change.action.replaceAll('_', ' ') %> · <%= change.actor_id %> · <%= new Date(change.created_at).toISOString() %>
+            <%= change.detail || '' %></li>
+    <% } %></ul>
+    <h2>Recent notification deliveries</h2>
+    <% if (!organization.deliveries.length) { %><p>No notifications are recorded.</p><% } %>
+    <ul><% for (const delivery of organization.deliveries) { %>
+        <li><%= delivery.action.replaceAll('_', ' ') %> · <%= delivery.audience.replaceAll('_', ' ') %>
+            <%= delivery.destination %> · <%= delivery.state %><%= delivery.failure ? ' (' + delivery.failure + ')' : '' %>
+            · <%= new Date(delivery.updated_at).toISOString() %></li>
+    <% } %></ul>
+    <% if (organization.status !== 'removed') { %>
+        <form method="post"><%- include('_csrf') %><button name="action" value="resend">Resend onboarding</button></form>
+    <% } %>
+</section>
+<%- include('_end') %>

@@ -1,0 +1,20 @@
+<%- include('_top', { title: 'Verification integration guide' }) %>
+<section class="program-section">
+    <h2>Discord customer roles</h2>
+    <p>Ask a PTD administrator to register your representative Discord IDs and approved server ID. Install PTD in that server with the application commands scope. A registered representative with Manage Server can run <code>/organization setup-discord</code>, <code>/organization customer-roles</code>, and <code>/organization test-verification</code>. A missing member or role yields an inconclusive result.</p>
+    <p>Use <code>general</code> for the standard customer role, or agree on a product slug with PTD staff for product-specific roles.</p>
+</section>
+<section class="program-section">
+    <h2>Store integration</h2>
+    <p>Sign in to <code>/program/integration/&lt;your-organization-slug&gt;</code> after activation to issue a store credential. Save it server-side. Send it as <code>Authorization: Bearer …</code> to <code>GET /api/v1/store/health</code> to test access.</p>
+    <p>During a report review, an authenticated customer can generate a short-lived code for your organization and product. Accept the code only in a signed-in store flow. Check current entitlement in the store, then send the code, product slug, and status as JSON to <code>POST /api/v1/store/results</code>.</p>
+    <pre><code>{ "code": "ptd_proof_EXAMPLE", "product": "general", "status": "verified" }</code></pre>
+    <p>Supported statuses are <code>verified</code>, <code>not_confirmed</code>, and <code>unavailable</code>. Retrying the same code and status while the code is valid returns the original result. Keep verification codes, credentials, and store customer records out of logs.</p>
+    <p>For a manual check, a representative can enter a code scoped to the manual source on the integration settings page.</p>
+</section>
+<section class="program-section">
+    <h2>Appeals and consent</h2>
+    <p>If a PTD reviewer sends you a private report verification link, sign in as the reported Discord user. Review the organization, product, and source before deciding whether to authorize the request.</p>
+    <% if (support) { %><p><a href="<%= support %>" rel="noopener noreferrer">Contact PTD support</a></p><% } %>
+</section>
+<%- include('_end') %>

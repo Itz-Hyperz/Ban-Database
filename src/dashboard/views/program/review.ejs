@@ -1,0 +1,8 @@
+<%- include('_top', { title: 'Report verification review' }) %>
+<form method="get" class="program-inline">
+    <label>Report ID
+        <input name="report" inputmode="numeric" pattern="[1-9][0-9]{0,9}" required>
+    </label>
+    <button>Open review</button>
+</form>
+<%- include('_end') %>

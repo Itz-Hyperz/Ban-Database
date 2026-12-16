@@ -1,0 +1,11 @@
+<label>Name <input name="name" maxlength="100" value="<%= organization.name || '' %>" required></label>
+<label>Public website <input name="website" type="url" maxlength="500" value="<%= organization.website || '' %>" required></label>
+<label>Public description <input name="description" maxlength="400" value="<%= organization.description || '' %>" required></label>
+<label>Representative Discord IDs (comma separated)
+    <input name="representatives" maxlength="210" value="<%= (organization.representatives || []).join(', ') %>" required>
+</label>
+<label>Approved Discord server ID (optional)
+    <input name="guild" inputmode="numeric" maxlength="20" value="<%= organization.guild_id || '' %>">
+</label>
+<label>Logo HTTPS URL (optional) <input name="logo" type="url" maxlength="500" value="<%= organization.logo || '' %>"></label>
+<label class="program-check"><input type="checkbox" name="listed" value="yes" <%= organization.listed ? 'checked' : '' %>> Approve this profile for the active public directory</label>
