@@ -221,16 +221,19 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
     }
 
     await t.test('registration, access controls, notification recovery, public fields, and tier changes', async () => {
-        const [directory, theme, layout] = await Promise.all([
-            request('/partners'), request('/program/assets/main.css'), request('/program/assets/program.css')
+        const [directory, theme, layout, directoryStyles] = await Promise.all([
+            request('/partners'), request('/program/assets/main.css'), request('/program/assets/program.css'),
+            request('/program/assets/program-directory.css')
         ]);
         assert.equal(directory.status, 200);
         const emptyDirectory = await directory.text();
         assert.match(emptyDirectory, /navbar program-nav/);
         assert.match(emptyDirectory, /container1 program-page program-directory/);
-        assert.match(emptyDirectory, /class="program-empty">No partners are listed yet/);
-        assert.match(emptyDirectory, /class="program-empty">No affiliates are listed yet/);
-        for (const stylesheet of [theme, layout]) {
+        assert.match(emptyDirectory, /class="directory-message">No partners are listed yet/);
+        assert.match(emptyDirectory, /class="directory-message">No affiliates are listed yet/);
+        assert.match(emptyDirectory, /href="#featured-partners"/);
+        assert.match(emptyDirectory, /href="#affiliates"/);
+        for (const stylesheet of [theme, layout, directoryStyles]) {
             assert.equal(stylesheet.status, 200);
             assert.match(stylesheet.headers.get('content-type'), /^text\/css\b/);
             assert.ok(emptyDirectory.includes(new URL(stylesheet.url).pathname));
@@ -281,10 +284,10 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.match(publicDirectory.headers.get('content-security-policy'), /img-src 'self' https:;/);
         const html = await publicDirectory.text();
         assert.ok(html.includes('src="' + newLogo.replace('&', '&amp;') + '"'));
-        assert.match(html, /PTD Partner/);
-        assert.match(html, /PTD Affiliate/);
-        assert.match(html, /program-grid program-featured/);
-        assert.doesNotMatch(html, /class="program-empty"/);
+        assert.match(html, /id="featured-partners-title">Featured partners/);
+        assert.match(html, /id="affiliates-title">Affiliates/);
+        assert.match(html, /class="directory-card" href="https:\/\/studio\.example\/"[^>]*aria-labelledby="affiliates-name-0 affiliates-name-0-action"/);
+        assert.doesNotMatch(html, /class="directory-message"/);
         assert.match(html, /Game tools &amp; &lt;testing&gt;/);
         assert.ok(!html.includes(ids.rep) && !html.includes(ids.guild));
         const original = await orgs.inspect(owner, profile.slug, true);

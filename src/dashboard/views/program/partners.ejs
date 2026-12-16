@@ -1,36 +1,61 @@
 <%- include('_top', { title: 'Affiliates & partners', publicDirectory: true }) %>
-<p class="section-desc program-intro">These organizations help PTD verify customer ownership during report reviews.</p>
+<header class="directory-heading">
+    <div class="directory-heading-copy">
+        <h1>Affiliates <span>&amp; partners</span></h1>
+        <p>Meet the organizations that help PTD verify customer ownership during report reviews.</p>
+    </div>
+    <% if (!unavailable) { %>
+        <nav class="directory-jump" aria-label="Jump to a directory section">
+            <a href="#featured-partners">Featured partners <span aria-hidden="true">↓</span></a>
+            <a href="#affiliates">Affiliates <span aria-hidden="true">↓</span></a>
+        </nav>
+    <% } %>
+</header>
+
 <% if (unavailable) { %>
-    <p class="program-empty" role="status">The directory is temporarily unavailable. Please try again later.</p>
+    <p class="directory-message" role="status">The directory is temporarily unavailable. Please try again later.</p>
 <% } else { %>
     <% for (const section of [
-        { title: 'Featured partners', blurb: 'Selected organizations endorsed by PTD.', items: partners, featured: true },
-        { title: 'Affiliates', blurb: 'Approved organizations participating in PTD customer verification.', items: affiliates, featured: false }
+        { id: 'featured-partners', title: 'Featured partners', description: 'Selected organizations endorsed by PTD.', organizations: partners, empty: 'No partners are listed yet.' },
+        { id: 'affiliates', title: 'Affiliates', description: 'Approved organizations participating in customer verification.', organizations: affiliates, empty: 'No affiliates are listed yet.' }
     ]) { %>
-        <section class="program-section" aria-label="<%= section.title %>">
-            <h2 class="section-title"><%= section.title %></h2>
-            <p class="section-desc"><%= section.blurb %></p>
-            <% if (!section.items.length) { %>
-                <p class="program-empty">No <%= section.featured ? 'partners' : 'affiliates' %> are listed yet.</p>
-            <% } else { %>
-                <div class="program-grid<%= section.featured ? ' program-featured' : '' %>">
-                    <% for (const organization of section.items) { %>
-                        <article class="program-card">
-                            <% if (organization.logo) { %>
-                                <img src="<%= organization.logo %>" alt="" width="72" height="72" loading="lazy" decoding="async" referrerpolicy="no-referrer">
-                            <% } %>
-                            <div>
-                                <span class="program-designation"><%= section.featured ? 'PTD Partner' : 'PTD Affiliate' %></span>
-                                <h3><%= organization.name %></h3>
-                                <p class="section-desc"><%= organization.description %></p>
-                                <a class="program-website" href="<%= organization.website %>" rel="noopener noreferrer">Visit <%= organization.name %></a>
-                            </div>
-                        </article>
+        <section id="<%= section.id %>" class="directory-section" aria-labelledby="<%= section.id %>-title">
+            <div class="directory-section-heading">
+                <h2 id="<%= section.id %>-title"><%= section.title %></h2>
+                <p><%= section.description %></p>
+            </div>
+            <% if (section.organizations.length) { %>
+                <ul class="directory-grid">
+                    <% for (const [index, organization] of section.organizations.entries()) { %>
+                        <% const nameId = section.id + '-name-' + index; %>
+                        <li>
+                            <a class="directory-card" href="<%= organization.website %>" rel="noopener noreferrer" aria-labelledby="<%= nameId %> <%= nameId %>-action">
+                                <div class="directory-card-header">
+                                    <% if (organization.logo) { %>
+                                        <img class="directory-logo" src="<%= organization.logo %>" alt="" width="64" height="64"
+                                            loading="lazy" decoding="async" referrerpolicy="no-referrer">
+                                    <% } %>
+                                    <h3 id="<%= nameId %>"><%= organization.name %></h3>
+                                </div>
+                                <p><%= organization.description %></p>
+                                <span class="directory-visit">
+                                    <span id="<%= nameId %>-action">Visit website</span>
+                                    <span class="directory-arrow" aria-hidden="true">↗</span>
+                                </span>
+                            </a>
+                        </li>
                     <% } %>
-                </div>
+                </ul>
+            <% } else { %>
+                <p class="directory-message"><%= section.empty %></p>
             <% } %>
         </section>
     <% } %>
 <% } %>
-<% if (inquiries) { %><p><a href="<%= inquiries %>" rel="noopener noreferrer">Program inquiries</a></p><% } %>
+
+<% if (inquiries) { %>
+    <footer class="directory-inquiries">
+        <a href="<%= inquiries %>" rel="noopener noreferrer">Program inquiries <span aria-hidden="true">↗</span></a>
+    </footer>
+<% } %>
 <%- include('_end') %>

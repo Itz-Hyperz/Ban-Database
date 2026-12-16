@@ -23,27 +23,6 @@
     overflow-wrap: anywhere;
 }
 .program-section { margin: 2.5rem 0; }
-.program-directory .program-intro { max-width: 60ch; margin: 0; }
-.program-directory .program-section {
-    margin: 1.75rem 0 0;
-    padding-top: 1.5rem;
-    border-top: 1px solid var(--border);
-}
-.program-directory .section-desc { margin-top: 0; margin-bottom: 1rem; }
-.program-empty {
-    margin: 0;
-    padding: 1rem 1.25rem;
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--radius);
-    background: var(--bg-secondary);
-    color: var(--text-secondary);
-}
-.program-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-    gap: 1rem;
-}
-.program-featured { grid-template-columns: repeat(auto-fit, minmax(min(100%, 29rem), 1fr)); }
 .program-card {
     display: flex;
     align-items: flex-start;
@@ -53,39 +32,8 @@
     border-radius: 1rem;
     background: var(--bg-card);
 }
-.program-directory .program-card {
-    border-radius: var(--radius);
-    background: var(--bg-secondary);
-}
-.program-directory .program-card > div { min-width: 0; }
-.program-featured .program-card {
-    padding: clamp(1rem, 4vw, 2rem);
-    border-color: var(--accent);
-    background-image: linear-gradient(135deg, var(--accent-soft), transparent 75%);
-}
 .program-card img { flex: none; object-fit: contain; width: 3rem; height: 3rem; }
-.program-featured .program-card img { width: 4.5rem; height: 4.5rem; }
 .program-card h3 { margin: .3rem 0 .6rem; }
-.program-designation {
-    display: inline-block;
-    padding: 0.1rem 0.55rem;
-    border-radius: var(--radius-sm);
-    background: var(--accent-soft);
-    color: var(--text-primary);
-    font-size: 0.8rem;
-    font-weight: 600;
-}
-.program-website {
-    display: inline-block;
-    padding: 0.45rem 0.75rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    color: var(--text-primary);
-}
-.program-website:hover, .program-website:focus-visible {
-    background: var(--accent-soft);
-    color: var(--text-primary);
-}
 .program-form, .program-inline { display: flex; gap: .8rem; margin: 1rem 0; align-items: end; flex-wrap: wrap; }
 .program-form { display: grid; max-width: 43rem; }
 .program-page label { display: grid; gap: .35rem; }

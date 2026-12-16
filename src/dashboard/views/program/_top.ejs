@@ -8,13 +8,14 @@
     <link rel="stylesheet" href="/program/assets/main.css">
     <link rel="stylesheet" href="/program/assets/program.css">
     <% const isAdmin = typeof adminPage !== 'undefined' && adminPage; %>
+    <% const isDirectory = typeof publicDirectory !== 'undefined' && publicDirectory; %>
     <% if (isAdmin) { %>
         <link rel="stylesheet" href="/program/assets/program-admin.css">
         <script defer nonce="<%= adminScriptNonce %>" src="/program/assets/program-admin.js"></script>
     <% } %>
+    <% if (isDirectory) { %><link rel="stylesheet" href="/program/assets/program-directory.css"><% } %>
 </head>
 <body>
-    <% const isDirectory = typeof publicDirectory !== 'undefined' && publicDirectory; %>
     <nav class="navbar program-nav" aria-label="Program navigation">
         <div class="container-fluid program-nav-inner">
             <a class="navbar-brand" href="/">
@@ -29,4 +30,4 @@
         </div>
     </nav>
     <main class="container1 program-page<%= isDirectory ? ' program-directory' : '' %><%= isAdmin ? ' program-admin' : '' %>">
-        <% if (!isAdmin) { %><h1 class="<%= isDirectory ? 'hero-title' : 'section-title' %>"><%= title %></h1><% } %>
+        <% if (!isAdmin && !isDirectory) { %><h1 class="section-title"><%= title %></h1><% } %>
