@@ -1,45 +1,100 @@
-<%- include('_top', { title: 'Organization administration' }) %>
-<p><a href="/program/report-review">Open a report verification review</a></p>
-<section class="program-section">
-    <h2>Find an organization</h2>
-    <form method="get" class="program-inline">
-        <label>Search <input name="search" maxlength="100" value="<%= filters.search || '' %>"></label>
-        <label>Tier <select name="tier">
-            <option value="">Any</option>
-            <% for (const tier of tiers) { %><option <%= filters.tier === tier ? 'selected' : '' %>><%= tier %></option><% } %>
-        </select></label>
-        <label>Status <select name="status">
-            <option value="">Any</option>
-            <% for (const status of statuses) { %><option <%= filters.status === status ? 'selected' : '' %>><%= status %></option><% } %>
-        </select></label>
-        <label>Integration <select name="integration">
-            <option value="">Any</option>
-            <% for (const integration of ['discord', 'store', 'unconfigured']) { %>
-                <option <%= filters.integration === integration ? 'selected' : '' %>><%= integration %></option>
+<%- include('_top', { title: 'Organization administration', adminPage: true }) %>
+<header class="program-admin-heading">
+    <h1>Organizations</h1>
+    <div class="program-admin-actions">
+        <a class="program-admin-button" href="/program/report-review">Report review</a>
+        <a class="program-admin-button program-admin-primary" href="#add-affiliate" data-magnetic><span>Add affiliate</span></a>
+    </div>
+</header>
+
+<section class="program-admin-panel" aria-labelledby="directory-title">
+    <div class="program-admin-panel-header">
+        <h2 id="directory-title">Organization directory</h2>
+    </div>
+    <form method="get" class="program-admin-filters" aria-label="Filter organizations">
+        <label>Search
+            <span class="program-admin-search">
+                <span class="program-admin-search-icon" aria-hidden="true"></span>
+                <input name="search" type="search" maxlength="100" placeholder="Name or slug" value="<%= filters.search || '' %>">
+            </span>
+        </label>
+        <label>Tier
+            <select name="tier">
+                <option value="">All tiers</option>
+                <% for (const tier of tiers) { %>
+                    <option value="<%= tier %>" <%= filters.tier === tier ? 'selected' : '' %>><%= tier === 'partner' ? 'Partner' : 'Affiliate' %></option>
+                <% } %>
+            </select>
+        </label>
+        <label>Status
+            <select name="status">
+                <option value="">All statuses</option>
+                <% for (const status of statuses) { %>
+                    <option value="<%= status %>" <%= filters.status === status ? 'selected' : '' %>><%= status === 'pending' ? 'Pending setup' : status[0].toUpperCase() + status.slice(1) %></option>
+                <% } %>
+            </select>
+        </label>
+        <label>Integration
+            <select name="integration">
+                <option value="">All integrations</option>
+                <% for (const [key, label] of [['discord', 'Discord'], ['store', 'Store'], ['unconfigured', 'Unconfigured']]) { %>
+                    <option value="<%= key %>" <%= filters.integration === key ? 'selected' : '' %>><%= label %></option>
+                <% } %>
+            </select>
+        </label>
+        <div class="program-admin-actions">
+            <button class="program-admin-button" type="submit">Filter</button>
+            <% if (filters.search || filters.tier || filters.status || filters.integration) { %>
+                <a class="program-admin-reset" href="/program/admin">Clear</a>
             <% } %>
-        </select></label>
-        <button>Filter</button>
+        </div>
     </form>
-    <ul>
-        <% for (const org of directory.rows) { %>
-            <li><a href="/program/admin/<%= org.slug %>"><%= org.name %></a>
-                (<%= org.slug %>) · <%= org.tier %> · <%= org.status %>
-                <%= org.discord_configured ? ' · Discord' : '' %><%= org.store_configured ? ' · Store' : '' %></li>
-        <% } %>
-    </ul>
-    <% if (!directory.rows.length) { %><p>No organizations match these filters.</p><% } %>
-    <p>Page <%= directory.page %>
-        <% if (directory.page > 1) { %><a href="<%= pageLink(directory.page - 1) %>">Previous page</a><% } %>
-        <% if (directory.more && directory.page < 9999) { %><a href="<%= pageLink(directory.page + 1) %>">Next page</a><% } %>
-    </p>
+
+    <% if (directory.rows.length) { %>
+        <div class="program-admin-list-header" aria-hidden="true">
+            <span>Organization</span><span>Tier and status</span><span>Integrations</span><span></span>
+        </div>
+        <ul class="program-admin-list" aria-label="Organizations">
+            <% for (const org of directory.rows) { %>
+                <li>
+                    <a class="program-admin-directory-row" href="/program/admin/<%= org.slug %>">
+                        <span class="program-admin-identity">
+                            <strong><%= org.name %></strong>
+                            <span class="program-admin-slug"><%= org.slug %></span>
+                        </span>
+                        <%- include('_admin-badges', { org }) %>
+                        <span class="program-admin-muted"><%= [org.discord_configured ? 'Discord' : '', org.store_configured ? 'Store' : ''].filter(Boolean).join(' · ') || 'Not configured' %></span>
+                        <span class="program-admin-arrow" aria-hidden="true">→</span>
+                    </a>
+                </li>
+            <% } %>
+        </ul>
+    <% } else { %>
+        <p class="program-admin-empty">No organizations match these filters.</p>
+    <% } %>
+
+    <% if (directory.page > 1 || directory.more) { %>
+        <nav class="program-admin-pagination" aria-label="Organization pages">
+            <span>Page <%= directory.page %></span>
+            <div class="program-admin-actions">
+                <% if (directory.page > 1) { %><a class="program-admin-button" href="<%= pageLink(directory.page - 1) %>">Previous</a><% } %>
+                <% if (directory.more && directory.page < 9999) { %><a class="program-admin-button" href="<%= pageLink(directory.page + 1) %>">Next</a><% } %>
+            </div>
+        </nav>
+    <% } %>
 </section>
-<section class="program-section">
-    <h2>Register an approved affiliate</h2>
-    <form method="post" class="program-form">
+
+<details class="program-admin-panel program-admin-details" data-affiliate-form>
+    <summary><h2>Register an approved affiliate</h2></summary>
+    <form id="add-affiliate" method="post" class="program-admin-panel-body program-admin-form">
         <%- include('_csrf') %>
-        <label>Stable slug <input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="48" required></label>
+        <label>Organization slug
+            <input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="48" placeholder="example-studio" required>
+        </label>
         <%- include('_profile', { organization: {} }) %>
-        <button>Register and queue onboarding</button>
+        <div class="program-admin-form-footer program-admin-full">
+            <button class="program-admin-button program-admin-primary" type="submit" data-progress><span>Register affiliate</span></button>
+        </div>
     </form>
-</section>
+</details>
 <%- include('_end') %>

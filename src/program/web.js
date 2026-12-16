@@ -126,6 +126,15 @@ function website(config, { orgs, checks, settings }) {
         listed: body.listed === 'yes', confirm: edit && body.confirm === 'yes'
     });
 
+    router.use('/admin', (req, res, next) => {
+        if (req.method === 'GET' || req.method === 'HEAD') {
+            res.locals.adminScriptNonce = randomBytes(18).toString('base64');
+            res.set('Content-Security-Policy', res.get('Content-Security-Policy') +
+                "; script-src 'nonce-" + res.locals.adminScriptNonce + "'");
+        }
+        next();
+    });
+
     router.get('/admin', wrap(async (req, res, actor) => {
         const filters = { search: req.query.search, tier: req.query.tier, status: req.query.status,
             integration: req.query.integration, page: req.query.page };

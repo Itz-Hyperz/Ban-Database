@@ -378,11 +378,24 @@ test('program end-to-end with MySQL-compatible database, Discord stubs, and synt
         assert.equal((await request('/program/admin', {
             headers: { Cookie: admin.cookie.replace('connect.sid', '__Host-ptd-program') }
         })).status, 302);
-        assert.equal((await request('/program/admin', { headers: { Cookie: admin.cookie } })).status, 200);
+        const adminDirectory = await request('/program/admin', { headers: { Cookie: admin.cookie } });
+        assert.equal(adminDirectory.status, 200);
+        const adminNonce = adminDirectory.headers.get('content-security-policy').match(/script-src 'nonce-([^']+)'/)[1];
+        const adminHtml = await adminDirectory.text();
+        assert.ok(adminHtml.includes('nonce="' + adminNonce + '" src="/program/assets/program-admin.js"'));
+        assert.ok(adminHtml.includes('href="/program/assets/program-admin.css"'));
+        assert.match(adminHtml, /Add affiliate/);
+        const adminScript = await request('/program/assets/program-admin.js');
+        assert.equal(adminScript.status, 200);
+        assert.match(adminScript.headers.get('content-type'), /javascript/);
+        const adminStyles = await request('/program/assets/program-admin.css');
+        assert.equal(adminStyles.status, 200);
+        assert.match(adminStyles.headers.get('content-type'), /^text\/css\b/);
         assert.equal((await request('/program/admin', { headers: { Cookie: nonAdmin.cookie } })).status, 403);
         assert.match(await (await request('/program/admin/' + profile.slug, { headers: { Cookie: admin.cookie } })).text(), /Recent notification deliveries/);
         assert.equal((await request('/program/integration/' + other.slug, { headers: { Cookie: rep.cookie } })).status, 403);
         assert.equal((await request('/program/integration/' + profile.slug, { headers: { Cookie: rep.cookie } })).status, 200);
+        assert.doesNotMatch(review.headers.get('content-security-policy'), /script-src/);
         assert.equal((await request('/program/report-review/' + seedReport, { headers: { Cookie: nonAdmin.cookie } })).status, 200);
         assert.equal((await request('/program/report-requests/' + seedReport, { headers: { Cookie: customer.cookie } })).status, 200);
         assert.equal((await request('/program/review/1', { headers: { Cookie: nonAdmin.cookie } })).status, 404);
