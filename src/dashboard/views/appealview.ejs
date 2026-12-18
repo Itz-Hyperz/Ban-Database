@@ -31,9 +31,12 @@
         <br>
         <div class="container text-white text-center container1">
             <br>
+            <% if (submitted) { %>
+                <p role="status"><strong>Your appeal was submitted successfully.</strong></p>
+            <% } %>
             <h1 class="worksans" style="font-weight: 700;">Appeal #<code><%= appeal.appealid %></code></h1>
             <p>Detailed information for this appeal. (Status: <%= convert(appeal.status) %>)</p>
-            <a class="btn btn-outline-primary btn-sm" href="/appeals">← Back to My Appeals</a>
+            <a class="btn btn-outline-primary btn-sm" href="/account#my-appeals">← Back to My Appeals</a>
             <div class="modded-hr">
                 <hr>
             </div>

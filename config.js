@@ -1,7 +1,7 @@
 const _config = {
   // Client Settings (REQUIRED)
   token: 'YOUR_BOT_TOKEN', // The token from your Discord Dev Portal
-  themeColor: '#FFFFFF', // The color of the theme for the bot (hex code)
+  themeColor: '#FFFFFF', // Theme accent for the bot and dashboard (hex code)
   aboutServer: "YOUR_BOT_DESCRIPTION", // A brief description of your community (Not Required)
   date_format: 'MM-DD-YYYY HH:mm', // The date format for the bot
 

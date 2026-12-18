@@ -1,59 +1,59 @@
-module.exports = async function(client, con, interaction, data) {
-    let reportid = await interaction.fields.getTextInputValue('reportid');
-    let reason = await interaction.fields.getTextInputValue('reason');
+const { promisify } = require('node:util');
 
-    reportid = reportid.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
-    reason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
+module.exports = async function(client, con, interaction) {
+    const appealId = /^Appeal ID: (\d+)$/.exec(interaction.message?.embeds[0]?.footer?.text)?.[1];
+    const reason = interaction.fields.getTextInputValue('reason').trim();
+    if (!appealId || !reason) {
+        return interaction.reply({ content: 'Open the denial form from the appeal and enter a reason.', ephemeral: true });
+    }
 
-    await con.query(`SELECT * FROM appeals WHERE appealid=${reportid} AND status=0`, async (err, row) => {
-        if(err) throw err;
-        if(!row[0]) return interaction.reply({content: `The appeal with the ID of ${reportid} could not be found or is marked complete!`, ephemeral: true}).catch(e => {});
-        let embed = new client.discord.MessageEmbed()
-        .setColor(client.config.themeColor)
-        .setTitle(`Appeal Denied!`)
-        .setDescription(`${interaction.user.tag} has denied your appeal.\n\n**Reason:**\n${reason}`)
-        .setThumbnail(client.user.avatarURL({ dynamic: true }))
-        .setTimestamp()
-        try {
-            await user.send({ embeds: [embed] }).catch(e => {});
-        } catch(e) {}
+    await interaction.deferUpdate();
+    const query = promisify(con.query).bind(con);
+    const logError = error => { if (client.config.debugmode) console.error(error); };
+    const notifyStaff = content => interaction.followUp({ content, ephemeral: true }).catch(logError);
 
-        let sanitizedReason = reason.replaceAll(`'`, ``).replaceAll('"', '').replaceAll("'", "");
-        let newWebReason = row[0].reason + ` | Denied by ${interaction.user.username} - Reason:\n${sanitizedReason}`;
+    let appeal;
+    try {
+        [appeal] = await query('SELECT userid FROM appeals WHERE appealid = ? AND status = 0', [appealId]);
+        if (!appeal) return notifyStaff(`Appeal #${appealId} is missing or already resolved.`);
 
-        await con.query(`UPDATE appeals SET status=2, reason="${newWebReason}" WHERE appealid=${reportid}`, async (err, row) => { if(err) throw err; });
-        
-        let buttons = new client.discord.MessageActionRow()
-        .addComponents(
-            new client.discord.MessageButton()
-                .setCustomId('reportDisabled')
-                .setLabel(`Status:`)
-                .setStyle('SECONDARY')
-                .setDisabled(true)
-        )
-        .addComponents(
-            new client.discord.MessageButton()
-                .setCustomId('reportDisabled2')
-                .setLabel(`Denied`)
-                .setStyle('DANGER')
-                .setDisabled(true)
-        )
-        .addComponents(
-            new client.discord.MessageButton()
-                .setCustomId('reportDisabled3')
-                .setLabel(`Denied by:`)
-                .setStyle('SECONDARY')
-                .setDisabled(true)
-        )
-        .addComponents(
-            new client.discord.MessageButton()
-                .setCustomId('reportDisabled4')
-                .setLabel(`${interaction.user.username}`)
-                .setStyle('SECONDARY')
-                .setDisabled(true)
-        )
+        const denial = ` | Denied by ${interaction.user.username} - Reason:\n${reason}`;
+        const result = await query(
+            "UPDATE appeals SET status = 2, reason = CONCAT(COALESCE(reason, ''), ?) WHERE appealid = ? AND status = 0",
+            [denial, appealId]
+        );
+        if (!result.affectedRows) return notifyStaff(`Appeal #${appealId} is already resolved.`);
+    } catch (error) {
+        logError(error);
+        return notifyStaff(`Could not save the denial for appeal #${appealId}.`);
+    }
 
-        await interaction.update({ content: `**Denial Reason:**\n${reason}`, components: [buttons] }).catch(e => {});
-    });
-    
+    const { MessageActionRow, MessageButton, MessageEmbed } = client.discord;
+    const buttons = new MessageActionRow().addComponents(
+        new MessageButton().setCustomId('reportDisabled').setLabel('Status:').setStyle('SECONDARY').setDisabled(true),
+        new MessageButton().setCustomId('reportDisabled2').setLabel('Denied').setStyle('DANGER').setDisabled(true),
+        new MessageButton().setCustomId('reportDisabled3').setLabel('Denied by:').setStyle('SECONDARY').setDisabled(true),
+        new MessageButton().setCustomId('reportDisabled4').setLabel(interaction.user.username).setStyle('SECONDARY').setDisabled(true)
+    );
+    const logContent = `**Denial Reason:**\n${reason}`;
+    await interaction.editReply({
+        content: logContent.length > 2000 ? logContent.slice(0, 1999) + '…' : logContent,
+        components: [buttons],
+        allowedMentions: { parse: [] }
+    }).catch(logError);
+
+    try {
+        const appellant = await client.users.fetch(appeal.userid);
+        const description = `${interaction.user.tag} has denied your appeal.\n\n**Reason:**\n${reason}`;
+        const embed = new MessageEmbed()
+            .setColor(client.config.themeColor)
+            .setTitle('Appeal Denied!')
+            .setDescription(description.length > 4096 ? description.slice(0, 4095) + '…' : description)
+            .setThumbnail(client.user.avatarURL({ dynamic: true }))
+            .setTimestamp();
+        await appellant.send({ embeds: [embed] });
+    } catch (error) {
+        logError(error);
+        await notifyStaff(`Appeal #${appealId} was denied. Discord could not deliver the DM to the appellant.`);
+    }
 };

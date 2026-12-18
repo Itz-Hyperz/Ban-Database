@@ -4,21 +4,22 @@
    ============================================ */
 
 :root {
-    --bg-primary: #0f0712;
-    --bg-secondary: #150c1c;
-    --bg-elevated: #1f1127;
-    --bg-card: #180f23;
-    --bg-card-hover: #21152e;
-    --accent: #982be0;
-    --accent-bright: #7e4df0;
-    --accent-deep: #6c1ab8;
-    --accent-glow: rgba(121, 43, 224, 0.35);
-    --accent-soft: rgba(188, 43, 224, 0.12);
-    --text-primary: #f2e8f6;
-    --text-secondary: #a48bb3;
-    --text-muted: #76648b;
-    --border: rgba(158, 43, 224, 0.18);
-    --border-strong: rgba(91, 43, 224, 0.35);
+    --accent: #2b98e0;
+    --accent-foreground: #000;
+    --accent-bright: color-mix(in srgb, var(--accent) 50%, white);
+    --accent-deep: color-mix(in srgb, var(--accent) 65%, black);
+    --accent-glow: color-mix(in srgb, var(--accent) 35%, transparent);
+    --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+    --border: color-mix(in srgb, var(--accent) 18%, transparent);
+    --border-strong: color-mix(in srgb, var(--accent) 35%, transparent);
+    --bg-primary: color-mix(in srgb, var(--accent) 6%, #08080c);
+    --bg-secondary: color-mix(in srgb, var(--accent) 10%, #0c0c12);
+    --bg-elevated: color-mix(in srgb, var(--accent) 14%, #101018);
+    --bg-card: color-mix(in srgb, var(--accent) 8%, #0e0e14);
+    --bg-card-hover: color-mix(in srgb, var(--accent) 16%, #12121a);
+    --text-primary: color-mix(in srgb, var(--accent) 10%, #f5f5f8);
+    --text-secondary: color-mix(in srgb, var(--accent) 30%, #a8a8b4);
+    --text-muted: color-mix(in srgb, var(--accent) 20%, #787888);
     --success: #34d399;
     --danger: #f87171;
     --warning: #fbbf24;
@@ -155,7 +156,8 @@ a:hover {
 }
 
 .navbar-toggler-icon {
-    background-image: url("data:image/svg+xml;charset=utf8,%3Csvg viewBox='0 0 32 32' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath stroke='rgb(77,179,240)' stroke-width='2' stroke-linecap='round' stroke-miterlimit='10' d='M4 8h24M4 16h24M4 24h24'/%3E%3C/svg%3E");
+    background: var(--accent);
+    mask: url("data:image/svg+xml;charset=utf8,%3Csvg viewBox='0 0 32 32' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath stroke='black' stroke-width='2' stroke-linecap='round' d='M4 8h24M4 16h24M4 24h24'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 /* ========== Main Content Shell ========== */
@@ -369,7 +371,7 @@ label {
     background: var(--accent) !important;
     border: none !important;
     border-radius: var(--radius-sm) !important;
-    color: #fff !important;
+    color: var(--accent-foreground) !important;
     font-weight: 600;
     font-family: var(--font) !important;
     padding: 0.7rem 1.4rem !important;
@@ -383,8 +385,20 @@ label {
 .btn-secondary:focus {
     background: var(--accent-bright) !important;
     transform: translateY(-1px);
-    color: #fff !important;
+    color: #000 !important;
     box-shadow: 0 4px 16px var(--accent-glow);
+}
+
+.btn-outline-primary {
+    --bs-btn-color: var(--accent-bright);
+    --bs-btn-border-color: var(--accent-bright);
+    --bs-btn-hover-color: var(--accent-foreground);
+    --bs-btn-hover-bg: var(--accent);
+    --bs-btn-hover-border-color: var(--accent);
+    --bs-btn-active-color: var(--accent-foreground);
+    --bs-btn-active-bg: var(--accent);
+    --bs-btn-active-border-color: var(--accent);
+    --bs-btn-focus-box-shadow: 0 0 0 0.25rem var(--accent-glow);
 }
 
 .btn-sm {
