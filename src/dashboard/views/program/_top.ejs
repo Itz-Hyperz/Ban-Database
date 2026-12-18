@@ -4,8 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><%= title %> | <%= config.website.siteName %></title>
+    <meta name="theme-color" content="<%= config.themeColor %>">
     <link rel="icon" href="/program/assets/logo.png">
     <link rel="stylesheet" href="/program/assets/main.css">
+    <link rel="stylesheet" href="/assets/theme.css">
     <link rel="stylesheet" href="/program/assets/program.css">
     <% const isAdmin = typeof adminPage !== 'undefined' && adminPage; %>
     <% const isDirectory = typeof publicDirectory !== 'undefined' && publicDirectory; %>
@@ -20,33 +22,6 @@
         <% } %>
     <% } %>
 
-    <style>
-        /* Dynamic theme from config.themeColor – shades generated with color-mix */
-        :root {
-            --accent: <%= config.themeColor || '#2b98e0' %>;
-            --accent-bright: color-mix(in srgb, var(--accent) 55%, white);
-            --accent-deep: color-mix(in srgb, var(--accent) 65%, black);
-            --accent-glow: color-mix(in srgb, var(--accent) 35%, transparent);
-            --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-            --border: color-mix(in srgb, var(--accent) 18%, transparent);
-            --border-strong: color-mix(in srgb, var(--accent) 35%, transparent);
-
-            --bg-primary: color-mix(in srgb, var(--accent) 6%, #08080c);
-            --bg-secondary: color-mix(in srgb, var(--accent) 10%, #0c0c12);
-            --bg-elevated: color-mix(in srgb, var(--accent) 14%, #101018);
-            --bg-card: color-mix(in srgb, var(--accent) 8%, #0e0e14);
-            --bg-card-hover: color-mix(in srgb, var(--accent) 16%, #12121a);
-
-            --text-primary: color-mix(in srgb, var(--accent) 10%, #f5f5f8);
-            --text-secondary: color-mix(in srgb, var(--accent) 30%, #a8a8b4);
-            --text-muted: color-mix(in srgb, var(--accent) 20%, #787888);
-        }
-
-        /* Dynamic navbar toggler (if used) */
-        .navbar-toggler-icon {
-            background-image: url("data:image/svg+xml;charset=utf8,%3Csvg viewBox='0 0 32 32' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath stroke='<%= (config.themeColor || '#2b98e0').replace('#','%23') %>' stroke-width='2' stroke-linecap='round' stroke-miterlimit='10' d='M4 8h24M4 16h24M4 24h24'/%3E%3C/svg%3E") !important;
-        }
-    </style>
 </head>
 <body>
     <nav class="navbar program-nav" aria-label="Program navigation">

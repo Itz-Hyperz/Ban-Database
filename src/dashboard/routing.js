@@ -4,6 +4,7 @@ const bodyParser = require('body-parser');
 const session  = require('express-session');
 const express = require("express");
 const DiscordStrategy = require('passport-discord-faxes').Strategy;
+const { promisify } = require('node:util');
 const backend = require('./backend.js');
 
 module.exports = async function(client, con, app) {
@@ -44,6 +45,17 @@ module.exports = async function(client, con, app) {
     app.use(initializePassport);
     app.use(restorePassportSession);
     app.use(express.static('public'));
+    app.get('/assets/theme.css', (req, res) => {
+        const configuredColor = client.config.themeColor;
+        const accent = /^#[\da-f]{6}$/i.test(configuredColor) ? configuredColor : '#2b98e0';
+        const [red, green, blue] = accent.slice(1).match(/../g).map(channel => {
+            const srgb = parseInt(channel, 16) / 255;
+            return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+        });
+        const luminance = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+        const foreground = luminance > 0.179 ? '#000' : '#fff';
+        res.type('css').send(`:root { --accent: ${accent}; --accent-foreground: ${foreground}; }`);
+    });
     app.use('/assets', express.static(__dirname + '/public/assets'))
     app.use('/evidence', express.static(__dirname + '/public/evidence'))
     app.set('views', `${__dirname}/views`);
@@ -93,20 +105,22 @@ module.exports = async function(client, con, app) {
         await con.query(`SELECT * FROM bannedusers WHERE userid="${req.session.passport.user.id}" AND active=true`, async function(err, row) {
             if(err) throw err;
             if(row[0]) {
-                res.render('appeal.ejs', { config: client.config });
+                res.render('appeal.ejs', { config: client.config, error: null });
             } else {
                 res.render('403.ejs', { config: client.config, error: "You must be banned in order to create an appeal." });
             };
         });
     });
     
-    app.get('/appeals/:appealid', backend.checkAuth, async function(req, res) {
+    app.get('/appeals/:appealid', backend.checkAuth, function(req, res, next) {
         if(!req.params.appealid || isNaN(Number(req.params.appealid))) return res.redirect('/account');
-        const appealId = Number(String(req.params.appealid).replaceAll("'", "").replaceAll('"', '').replaceAll("`", ""));
-        await con.query(`SELECT * FROM appeals WHERE appealid=${appealId} AND userid="${req.session.passport.user.id}"`, async function(err, row) {
-            if(err) throw err;
+        const appealId = Number(req.params.appealid);
+        con.query('SELECT * FROM appeals WHERE appealid = ? AND userid = ?', [appealId, req.session.passport.user.id], (err, row) => {
+            if(err) return next(err);
             if(!row[0]) return res.render('403.ejs', { config: client.config, error: "You can only view appeals that you submitted." });
-            res.render('appealview.ejs', { config: client.config, appeal: row[0] });
+            res.render('appealview.ejs', {
+                config: client.config, appeal: row[0], submitted: req.query.submitted === '1'
+            });
         });
     });
 
@@ -393,41 +407,40 @@ module.exports = async function(client, con, app) {
         });
     });
 
-    app.post('/backend/create/appeal', backend.checkAuth, async function(req, res) {
-        let reason = await client.utils.sanitize(req.body.reason);
-        let user = await client.users.fetch(req.session.passport.user.id)
+    app.post('/backend/create/appeal', backend.checkAuth, async function(req, res, next) {
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.replaceAll('\r\n', '\n').trim() : '';
+        if (!reason || reason.length > 1018) {
+            return res.status(400).render('appeal.ejs', {
+                config: client.config, error: 'Enter an appeal reason of 1 to 1,018 characters.'
+            });
+        }
 
-        if(!user) return res.redirect('/appeal');
+        try {
+            const user = await client.users.fetch(req.session.passport.user.id);
+            if (!user) return res.redirect('/appeal');
 
-        await con.query(`INSERT INTO appeals (status, userid, reason) VALUES (0, "${user.id}", "${reason}")`, async (err, row) => {
-            if(err) throw err;
-            let reportConfirmEmbed = new client.discord.MessageEmbed()
-            .setColor(client.config.themeColor)
-            .setTitle("Confirm Appeal")
-            .setThumbnail(client.user.avatarURL({ dynamic: true }))
-            .addFields(
-                { name: "__Defendant Info__", value: `**User Tag:** ||${user.tag}||\n**User ID:** [\`${user.id}\`](https://discord.com/users/${user.id})`, inline: true },
-                { name: "Reason", value: `\`\`\`${reason}\`\`\``, inline: false },
-            )
-            .setFooter({ text: `Appeal ID: ${row.insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
+            const query = promisify(con.query).bind(con);
+            const { insertId } = await query('INSERT INTO appeals (status, userid, reason) VALUES (0, ?, ?)', [user.id, reason]);
+            const appealEmbed = new client.discord.MessageEmbed()
+                .setColor(client.config.themeColor)
+                .setTitle('Confirm Appeal')
+                .setThumbnail(client.user.avatarURL({ dynamic: true }))
+                .addFields(
+                    { name: '__Defendant Info__', value: `**User Tag:** ||${user.tag}||\n**User ID:** [\`${user.id}\`](https://discord.com/users/${user.id})`, inline: true },
+                    { name: 'Reason', value: `\`\`\`${reason}\`\`\``, inline: false },
+                )
+                .setFooter({ text: `Appeal ID: ${insertId}`, iconURL: client.user.avatarURL({ dynamic: true }) });
+
+            const buttons = new client.discord.MessageActionRow().addComponents(
+                new client.discord.MessageButton().setCustomId('acceptAppeal').setLabel('Accept').setStyle('SUCCESS'),
+                new client.discord.MessageButton().setCustomId('denyAppeal').setLabel('Deny').setStyle('DANGER')
+            );
     
-            let buttons = new client.discord.MessageActionRow()
-            .addComponents(
-                new client.discord.MessageButton()
-                    .setCustomId('acceptAppeal')
-                    .setLabel(`Accept`)
-                    .setStyle('SUCCESS')
-            )
-            .addComponents(
-                new client.discord.MessageButton()
-                    .setCustomId('denyAppeal')
-                    .setLabel(`Deny`)
-                    .setStyle('DANGER')
-            )
-    
-            await backend.post(client, reportConfirmEmbed, buttons, 'appeal').catch(e => {});
-            res.redirect('/');
-        });
+            await backend.post(client, appealEmbed, buttons, 'appeal').catch(e => {});
+            return res.redirect(303, `/appeals/${insertId}?submitted=1`);
+        } catch (error) {
+            return next(error);
+        }
     });
 
     // API Routing

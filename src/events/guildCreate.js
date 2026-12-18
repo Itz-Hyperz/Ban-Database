@@ -14,7 +14,7 @@ module.exports = async function(client, con, guild) {
 
     if(client.config.guildLogs == "") return;
     let embed = new client.discord.MessageEmbed()
-    .setColor('#041014')
+    .setColor(client.config.themeColor || '#FFFFFF')
     .setTitle('📥 Guild Joined!')
     .setDescription(`**○ Name:** ${guild.name}\n**○ Id:** \`${guild.id}\``)
     .setTimestamp()

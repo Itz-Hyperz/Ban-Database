@@ -22,9 +22,12 @@
             </div>
 
             <form method="post" action="/backend/create/appeal" class="form-centered">
+                <% if (error) { %>
+                    <p role="alert"><%= error %></p>
+                <% } %>
                 <div class="mb-3">
                     <label class="worksans" for="reason">Appeal Reason</label>
-                    <textarea class="form-control text-white text-center" name="reason" id="reason" rows="4" required></textarea>
+                    <textarea class="form-control text-white text-center" name="reason" id="reason" rows="4" maxlength="1018" required></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary">Submit Appeal</button>
             </form>
